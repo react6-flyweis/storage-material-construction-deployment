@@ -16,39 +16,109 @@ import dayjs from "dayjs";
 import { toast } from "react-hot-toast";
 import type { AxiosError } from "axios";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { FormProvider, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import {
   getProjectsApi,
   // getProjectDetailsApi,
   // getProjectDrawingsApi,
   createDeliveryApi,
+  updateDeliveryApi,
   type CreateDeliveryPayload,
+  type UpdateDeliveryPayload,
 } from "../../api/projects.api";
-import type { CreatedDeliveryData, Project } from "../../types/projects.types";
+import type { CreatedDeliveryData, DeliveryCard, Project } from "../../types/projects.types";
 import { uploadFileToS3 } from "../../lib/upload";
+import { toDateInputValue } from "../../utils/deliveryDate";
+import { DELIVERY_QUERY_KEYS } from "../../utils/deliveryQueryKeys";
+import DeliveryStaffFields from "./DeliveryStaffFields";
+import {
+  buildDeliveryStaffPayload,
+  deliveryStaffSchema,
+  getDeliveryStaffFormValues,
+  hasStaffContact,
+  willSendStaffReminders,
+  type DeliveryStaffFormValues,
+} from "./deliveryStaff.utils";
+
+type SaveDeliveryInput =
+  | { mode: "create"; payload: CreateDeliveryPayload }
+  | { mode: "edit"; deliveryId: string; payload: UpdateDeliveryPayload };
 
 type AddDeliveryDrawerProps = {
   open: boolean;
   onClose: () => void;
   leadId?: string;
   initialDate?: string;
+  /** Delivery to edit; leave out to add a new one. */
+  delivery?: DeliveryCard;
   onSuccess?: (delivery?: CreatedDeliveryData) => void;
 };
 
 interface AttachmentItem {
   id: string;
-  file: File;
+  /** Missing for files already saved on the delivery. */
+  file?: File;
   name: string;
-  size: number;
+  size?: number;
   url?: string;
   progress: number;
   status: "uploading" | "completed" | "error";
   error?: string;
 }
 
+const getFileNameFromUrl = (url: string) => {
+  const last = url.split(/[?#]/)[0].split("/").pop() || "Attachment";
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+};
+
+const getEditableFields = (delivery: DeliveryCard) => ({
+  title: delivery.title || delivery.loadDescription || "",
+  sectionLocation: delivery.deliveryLocation || "",
+  deliveryDate: toDateInputValue(delivery.schedule?.deliveryDate),
+  description: delivery.description || "",
+  notes: delivery.stagingArea || "",
+  attachments: delivery.attachments || [],
+});
+
+/** Only what differs from the saved delivery; cleared fields are sent as empty values. */
+const getChangedFields = (
+  delivery: DeliveryCard,
+  next: Required<UpdateDeliveryPayload>
+): UpdateDeliveryPayload => {
+  const { title, sectionLocation, description, notes, ...rest } = getEditableFields(delivery);
+  const saved: Required<UpdateDeliveryPayload> = {
+    ...rest,
+    title: title.trim(),
+    sectionLocation: sectionLocation.trim(),
+    description: description.trim(),
+    notes: notes.trim(),
+    ...buildDeliveryStaffPayload(getDeliveryStaffFormValues(delivery)),
+  };
+  const keys = Object.keys(next) as (keyof UpdateDeliveryPayload)[];
+  const changed: UpdateDeliveryPayload = Object.fromEntries(
+    keys
+      .filter((key) => JSON.stringify(next[key]) !== JSON.stringify(saved[key]))
+      .map((key) => [key, next[key]])
+  );
+
+  // Older deliveries have no saved schedule, so store the one shown in the form.
+  if (!delivery.staffReminder && (changed.projectManager || changed.installer)) {
+    changed.staffReminder = next.staffReminder;
+  }
+  return changed;
+};
+
 interface AddDeliveryDrawerContentProps {
   onClose: () => void;
   leadId?: string;
   initialDate?: string;
+  /** Delivery to edit; leave out to add a new one. */
+  delivery?: DeliveryCard;
   onSuccess?: (delivery?: CreatedDeliveryData) => void;
 }
 
@@ -56,28 +126,49 @@ function AddDeliveryDrawerContent({
   onClose,
   leadId: initialLeadId,
   initialDate,
+  delivery,
   onSuccess,
 }: AddDeliveryDrawerContentProps) {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const isEdit = Boolean(delivery);
+  const [initial] = useState(() => (delivery ? getEditableFields(delivery) : null));
+
   // Form states initialized fresh on mount
-  const [title, setTitle] = useState("");
-  const [selectedLeadId, setSelectedLeadId] = useState(initialLeadId || "");
-  const [sectionLocation, setSectionLocation] = useState("");
-  const [deliveryDate, setDeliveryDate] = useState(
-    initialDate || dayjs().format("YYYY-MM-DD")
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [selectedLeadId, setSelectedLeadId] = useState(
+    delivery?.project?.leadId || initialLeadId || ""
   );
-  const [description, setDescription] = useState("");
-  const [notes, setNotes] = useState("");
-  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [sectionLocation, setSectionLocation] = useState(initial?.sectionLocation ?? "");
+  const [deliveryDate, setDeliveryDate] = useState(
+    initial ? initial.deliveryDate : initialDate || dayjs().format("YYYY-MM-DD")
+  );
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [attachments, setAttachments] = useState<AttachmentItem[]>(() =>
+    (initial?.attachments ?? []).map((url, index) => ({
+      id: `saved-${index}`,
+      name: getFileNameFromUrl(url),
+      url,
+      progress: 100,
+      status: "completed",
+    }))
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDragging, setIsDragging] = useState(false);
+
+  const staffForm = useForm<DeliveryStaffFormValues>({
+    resolver: zodResolver(deliveryStaffSchema),
+    defaultValues: getDeliveryStaffFormValues(delivery),
+    mode: "onTouched",
+  });
 
   // Query projects for dropdown (GET /api/construction/projects?page=1&limit=50)
   const { data: projectsData, isLoading: isLoadingProjects } = useQuery({
     queryKey: ["construction-projects-list-delivery"],
     queryFn: () => getProjectsApi({ page: 1, limit: 50 }),
+    enabled: !isEdit,
   });
 
   const projects: Project[] = useMemo(() => {
@@ -133,27 +224,34 @@ function AddDeliveryDrawerContent({
   }, [projectDetailsData, selectedProject, drawingsData]);
   */
 
-  // Mutation to create delivery
-  const createDeliveryMutation = useMutation({
-    mutationFn: (payload: CreateDeliveryPayload) => createDeliveryApi(payload),
-    onSuccess: (res) => {
-      toast.success(res.data?.message || "Delivery added successfully!");
-      // Invalidate relevant React Query caches
-      queryClient.invalidateQueries({ queryKey: ["calendar-deliveries"] });
-      queryClient.invalidateQueries({ queryKey: ["deliveries"] });
-      queryClient.invalidateQueries({ queryKey: ["material-deliveries"] });
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+  const saveDeliveryMutation = useMutation({
+    mutationFn: async (input: SaveDeliveryInput) => {
+      const res =
+        input.mode === "edit"
+          ? await updateDeliveryApi(input.deliveryId, input.payload)
+          : await createDeliveryApi(input.payload);
+      return res.data;
+    },
+    onSuccess: (data) => {
+      const staff = buildDeliveryStaffPayload(staffForm.getValues());
+      const message = data?.message || (isEdit ? "Delivery updated" : "Delivery added");
+      toast.success(
+        willSendStaffReminders(staff)
+          ? `${message}. Reminders to the project manager and installer are sent automatically.`
+          : message
+      );
+      DELIVERY_QUERY_KEYS.forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      );
 
-      if (onSuccess) {
-        onSuccess(res.data?.data?.delivery);
-      }
+      onSuccess?.(data?.data?.delivery);
       onClose();
     },
     onError: (err: AxiosError<{ message?: string }>) => {
       const msg =
         err?.response?.data?.message ||
         err?.message ||
-        "Failed to create delivery. Please check required fields.";
+        `Failed to ${isEdit ? "update" : "create"} delivery. Please check required fields.`;
       toast.error(msg);
     },
   });
@@ -163,7 +261,7 @@ function AddDeliveryDrawerContent({
     const fileArray = Array.from(files);
     if (!fileArray.length) return;
 
-    const newItems: AttachmentItem[] = fileArray.map((file) => ({
+    const newItems = fileArray.map((file): AttachmentItem & { file: File } => ({
       id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       file,
       name: file.name,
@@ -222,12 +320,12 @@ function AddDeliveryDrawerContent({
   const isUploading = attachments.some((att) => att.status === "uploading");
 
   // Validate and submit
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const newErrors: Record<string, string> = {};
 
-    if (!selectedLeadId) {
+    if (!isEdit && !selectedLeadId) {
       newErrors.leadId = "Please select a project";
     }
 
@@ -235,10 +333,14 @@ function AddDeliveryDrawerContent({
       newErrors.deliveryDate = "Please choose a delivery date";
     }
 
+    const isStaffValid = await staffForm.trigger(undefined, { shouldFocus: true });
+
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
       return;
     }
+
+    if (!isStaffValid) return;
 
     if (isUploading) {
       toast.error("Please wait for all attachments to finish uploading");
@@ -250,17 +352,41 @@ function AddDeliveryDrawerContent({
       .filter((att) => att.status === "completed" && att.url)
       .map((att) => att.url as string);
 
-    const payload: CreateDeliveryPayload = {
-      title: title.trim() || undefined,
-      leadId: selectedLeadId,
-      sectionLocation: sectionLocation.trim() || undefined,
+    const fields = {
+      title: title.trim(),
+      sectionLocation: sectionLocation.trim(),
       deliveryDate,
-      description: description.trim() || undefined,
-      notes: notes.trim() || undefined,
-      attachments: completedUrls.length > 0 ? completedUrls : undefined,
+      description: description.trim(),
+      notes: notes.trim(),
+      attachments: completedUrls,
     };
+    const staff = buildDeliveryStaffPayload(staffForm.getValues());
 
-    createDeliveryMutation.mutate(payload);
+    if (delivery) {
+      const payload = getChangedFields(delivery, { ...fields, ...staff });
+      if (Object.keys(payload).length === 0) {
+        toast("No changes to save");
+        return;
+      }
+      saveDeliveryMutation.mutate({ mode: "edit", deliveryId: delivery.deliveryId, payload });
+      return;
+    }
+
+    saveDeliveryMutation.mutate({
+      mode: "create",
+      payload: {
+        leadId: selectedLeadId,
+        deliveryDate,
+        title: fields.title || undefined,
+        sectionLocation: fields.sectionLocation || undefined,
+        description: fields.description || undefined,
+        notes: fields.notes || undefined,
+        attachments: completedUrls.length > 0 ? completedUrls : undefined,
+        projectManager: hasStaffContact(staff.projectManager) ? staff.projectManager : undefined,
+        installer: hasStaffContact(staff.installer) ? staff.installer : undefined,
+        staffReminder: staff.staffReminder,
+      },
+    });
   };
 
   const formatFileSize = (bytes: number) => {
@@ -274,9 +400,11 @@ function AddDeliveryDrawerContent({
       {/* Header */}
       <div data-tour="add-delivery-drawer" className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
         <div>
-          <h2 className="text-lg font-bold text-gray-900">Add Delivery</h2>
+          <h2 className="text-lg font-bold text-gray-900">{isEdit ? "Edit Delivery" : "Add Delivery"}</h2>
           <p className="text-xs text-gray-500 mt-0.5">
-            Schedule a material shipment for a construction site
+            {isEdit
+              ? delivery?.deliveryNumber || "Update this delivery"
+              : "Schedule a material shipment for a construction site"}
           </p>
         </div>
         <button
@@ -328,47 +456,57 @@ function AddDeliveryDrawerContent({
               htmlFor="delivery-project"
               className="text-xs font-bold text-gray-700 tracking-wide"
             >
-              Project <span className="text-red-500">*</span>
+              Project {!isEdit && <span className="text-red-500">*</span>}
             </label>
           </div>
-          <div className="relative">
-            <select
+          {isEdit ? (
+            <input
               id="delivery-project"
-              value={selectedLeadId}
-              onChange={(e) => {
-                setSelectedLeadId(e.target.value);
-                if (errors.leadId) {
-                  setErrors((prev) => ({ ...prev, leadId: "" }));
-                }
-              }}
-              disabled={isLoadingProjects}
-              className={`w-full h-11 border rounded-xl px-4 pr-10 outline-none appearance-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all text-sm font-medium bg-white cursor-pointer ${
-                errors.leadId ? "border-red-400" : "border-gray-200"
-              } ${selectedLeadId ? "text-gray-900" : "text-gray-400"}`}
-            >
-              <option value="">
-                {isLoadingProjects ? "Loading projects..." : "Select Project"}
-              </option>
-              {projects.map((proj) => {
-                const id = proj.leadId || proj._id;
-                const label =
-                  proj.projectName ||
-                  `${proj.buildingType || "Project"} (${proj.jobId || id})`;
-                return (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                );
-              })}
-            </select>
-            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
-              {isLoadingProjects ? (
-                <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
-              ) : (
-                <ChevronDown className="w-4 h-4" />
-              )}
+              type="text"
+              value={delivery?.project?.projectName || delivery?.project?.jobId || "-"}
+              disabled
+              className="w-full h-11 border border-gray-200 rounded-xl px-4 text-sm font-medium text-gray-500 bg-gray-50 cursor-not-allowed"
+            />
+          ) : (
+            <div className="relative">
+              <select
+                id="delivery-project"
+                value={selectedLeadId}
+                onChange={(e) => {
+                  setSelectedLeadId(e.target.value);
+                  if (errors.leadId) {
+                    setErrors((prev) => ({ ...prev, leadId: "" }));
+                  }
+                }}
+                disabled={isLoadingProjects}
+                className={`w-full h-11 border rounded-xl px-4 pr-10 outline-none appearance-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all text-sm font-medium bg-white cursor-pointer ${
+                  errors.leadId ? "border-red-400" : "border-gray-200"
+                } ${selectedLeadId ? "text-gray-900" : "text-gray-400"}`}
+              >
+                <option value="">
+                  {isLoadingProjects ? "Loading projects..." : "Select Project"}
+                </option>
+                {projects.map((proj) => {
+                  const id = proj.leadId || proj._id;
+                  const label =
+                    proj.projectName ||
+                    `${proj.buildingType || "Project"} (${proj.jobId || id})`;
+                  return (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  );
+                })}
+              </select>
+              <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+                {isLoadingProjects ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </div>
             </div>
-          </div>
+          )}
           {errors.leadId && (
             <p className="text-xs text-red-500 mt-1 flex items-center gap-1 font-medium">
               <AlertCircle className="w-3.5 h-3.5" />
@@ -582,14 +720,14 @@ function AddDeliveryDrawerContent({
                       </p>
                       <div className="flex items-center gap-2 mt-0.5">
                         <span className="text-[10px] text-gray-400">
-                          {formatFileSize(item.size)}
+                          {item.size === undefined ? "Saved file" : formatFileSize(item.size)}
                         </span>
                         {item.status === "uploading" && (
                           <span className="text-[10px] text-blue-600 font-medium">
                             Uploading {item.progress}%
                           </span>
                         )}
-                        {item.status === "completed" && (
+                        {item.status === "completed" && item.file && (
                           <span className="text-[10px] text-emerald-600 font-medium flex items-center gap-0.5">
                             <CheckCircle2 className="w-3 h-3 inline" /> Uploaded
                           </span>
@@ -626,6 +764,16 @@ function AddDeliveryDrawerContent({
             </div>
           )}
         </div>
+
+        {/* Project manager, installer and reminders */}
+        <div className="border-b border-gray-100 pb-3 pt-2">
+          <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
+            Delivery Staff &amp; Reminders
+          </h3>
+        </div>
+        <FormProvider {...staffForm}>
+          <DeliveryStaffFields />
+        </FormProvider>
       </form>
 
       {/* Footer */}
@@ -633,7 +781,7 @@ function AddDeliveryDrawerContent({
         <button
           type="button"
           onClick={onClose}
-          disabled={createDeliveryMutation.isPending}
+          disabled={saveDeliveryMutation.isPending}
           className="flex-1 h-11 border border-gray-200 rounded-xl font-bold text-gray-700 hover:bg-gray-50 transition-colors text-sm cursor-pointer disabled:opacity-50"
         >
           Cancel
@@ -642,10 +790,10 @@ function AddDeliveryDrawerContent({
           data-tour="add-delivery-save"
           type="submit"
           form="add-delivery-form"
-          disabled={createDeliveryMutation.isPending || isUploading}
+          disabled={saveDeliveryMutation.isPending || isUploading}
           className="flex-1 h-11 bg-blue-600 rounded-xl font-bold text-white hover:bg-blue-700 transition-colors shadow-sm text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          {createDeliveryMutation.isPending ? (
+          {saveDeliveryMutation.isPending ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Saving...</span>
@@ -656,7 +804,7 @@ function AddDeliveryDrawerContent({
               <span>Uploading...</span>
             </>
           ) : (
-            <span>Save Delivery</span>
+            <span>{isEdit ? "Save Changes" : "Save Delivery"}</span>
           )}
         </button>
       </div>
@@ -669,6 +817,7 @@ export default function AddDeliveryDrawer({
   onClose,
   leadId,
   initialDate,
+  delivery,
   onSuccess,
 }: AddDeliveryDrawerProps) {
   return (
@@ -692,6 +841,7 @@ export default function AddDeliveryDrawer({
             onClose={onClose}
             leadId={leadId}
             initialDate={initialDate}
+            delivery={delivery}
             onSuccess={onSuccess}
           />
         )}
