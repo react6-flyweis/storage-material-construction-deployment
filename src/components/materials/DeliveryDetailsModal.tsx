@@ -1,9 +1,14 @@
 import React, { useState } from "react";
-import { X, Truck, Package, MapPin, Calendar, Phone, Check, ArrowRight, Download, Loader2 } from "lucide-react";
+import { BellRing, SquarePen, X, Truck, Package, MapPin, Calendar, Phone, Check, ArrowRight, Download, Loader2 } from "lucide-react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { getDeliveryDetailsApi, downloadDeliveryPackingListApi, downloadDeliveryBillOfLadingApi } from "../../api/projects.api";
 import Modal from "../common/Modal";
 import SuccessModal from "../common/SuccessModal";
+import type { DeliveryCard, DeliveryStaffContact } from "../../types/projects.types";
+import { parseDeliveryDate } from "../../utils/deliveryDate";
+import AddDeliveryDrawer from "./AddDeliveryDrawer";
+import { describeStaffReminder, getDeliveryStaff, hasStaffContact } from "./deliveryStaff.utils";
+import { normalizeDelivery } from "../../utils/normalizeDelivery";
 
 type DeliveryDetailsModalProps = {
   open: boolean;
@@ -14,7 +19,7 @@ type DeliveryDetailsModalProps = {
 const formatDateTime = (dateStr?: string | null, timeStr?: string | null) => {
   if (!dateStr) return "-";
   try {
-    const d = new Date(dateStr);
+    const d = parseDeliveryDate(dateStr);
     const dateFormatted = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
     return `${dateFormatted}${timeStr ? `, ${timeStr}` : ""}`;
   } catch {
@@ -24,6 +29,7 @@ const formatDateTime = (dateStr?: string | null, timeStr?: string | null) => {
 
 export default function DeliveryDetailsModal({ open, onClose, deliveryId }: DeliveryDetailsModalProps) {
   const [successModalTitle, setSuccessModalTitle] = useState<string | null>(null);
+  const [editingCard, setEditingCard] = useState<DeliveryCard | null>(null);
 
   const { data: detailData, isLoading, isError } = useQuery({
     queryKey: ["deliveryDetails", deliveryId],
@@ -67,7 +73,14 @@ export default function DeliveryDetailsModal({ open, onClose, deliveryId }: Deli
 
   if (!open) return null;
 
-  const delivery = detailData?.data?.data?.delivery;
+  const savedDelivery = detailData?.data?.data?.delivery;
+  const delivery = savedDelivery && normalizeDelivery(savedDelivery);
+  const savedCard = detailData?.data?.data?.card;
+  const staff = getDeliveryStaff(savedCard, delivery);
+  const card = savedCard && { ...savedCard, staffReminder: staff.staffReminder };
+  // Freight deliveries move past "scheduled" once a carrier is involved, so only
+  // deliveries still at that status can be edited from this panel.
+  const canEdit = Boolean(card && (card.status || delivery?.status) === "scheduled");
 
   const statusHistory = delivery?.statusHistory || [];
   const activeStatus = delivery?.status || (statusHistory.length > 0 ? statusHistory[statusHistory.length - 1]?.status : null);
@@ -109,7 +122,7 @@ export default function DeliveryDetailsModal({ open, onClose, deliveryId }: Deli
     <>
       <Modal
         tourId="delivery-details-modal"
-        open={open}
+        open={open && !editingCard}
         onClose={onClose}
         containerClassName="max-w-[900px] p-0"
       >
@@ -369,7 +382,32 @@ export default function DeliveryDetailsModal({ open, onClose, deliveryId }: Deli
                 </div>
               </div>
 
-              <div className="flex justify-end pt-3 border-t border-gray-100">
+              {/* Delivery staff & reminders */}
+              <div className="mb-6">
+                <h5 className="text-sm font-bold text-gray-900 mb-3 tracking-tight">Delivery Staff</h5>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <StaffContact role="Project Manager" contact={staff.projectManager} />
+                  <StaffContact role="Installer / Unloading" contact={staff.installer} />
+                </div>
+                {staff.staffReminder && (
+                  <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-gray-500">
+                    <BellRing className="w-3.5 h-3.5 shrink-0 text-[#3F69B0]" />
+                    {describeStaffReminder(staff.staffReminder)}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-gray-100">
+                {canEdit && card && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingCard(card)}
+                    className="inline-flex items-center gap-1.5 px-6 py-1.5 bg-[#3F69B0] rounded-[8px] text-xs font-bold text-white hover:bg-[#345892] transition-colors tracking-tight uppercase cursor-pointer"
+                  >
+                    <SquarePen className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                )}
                 <button
                   onClick={onClose}
                   className="px-6 py-1.5 border border-gray-200 rounded-[8px] text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors tracking-tight uppercase"
@@ -382,12 +420,36 @@ export default function DeliveryDetailsModal({ open, onClose, deliveryId }: Deli
         </div>
       </Modal>
 
+      <AddDeliveryDrawer
+        open={!!editingCard}
+        onClose={() => setEditingCard(null)}
+        delivery={editingCard ?? undefined}
+      />
+
       <SuccessModal
         open={!!successModalTitle}
         title={successModalTitle || ""}
         onClose={() => setSuccessModalTitle(null)}
       />
     </>
+  );
+}
+
+function StaffContact({ role, contact }: { role: string; contact?: DeliveryStaffContact | null }) {
+  return (
+    <div className="border border-gray-200 rounded-[12px] p-3 min-w-0">
+      <p className="text-[11px] font-bold text-gray-400 uppercase leading-tight mb-1">{role}</p>
+      {hasStaffContact(contact) ? (
+        <>
+          <p className="text-sm font-bold text-gray-700 truncate">{contact?.name || "-"}</p>
+          <p className="text-xs text-gray-500 truncate">
+            {[contact?.phone, contact?.email].filter(Boolean).join(" · ") || "No phone or email"}
+          </p>
+        </>
+      ) : (
+        <p className="text-sm text-gray-500">Not assigned</p>
+      )}
+    </div>
   );
 }
 
