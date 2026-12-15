@@ -1,11 +1,10 @@
-import { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
   Clock,
   MapPin,
-  User,
   Phone,
   Mail,
   Truck,
@@ -19,16 +18,31 @@ import {
   Layers,
   Wrench,
   AlertCircle,
+  StickyNote,
+  Scale,
+  Boxes,
+  Warehouse,
+  type LucideIcon,
 } from "lucide-react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
+  getDeliveriesApi,
   getDeliveryDetailsApi,
-  getProjectDetailsApi,
   getProjectMaterialDeliveriesApi,
+  getProjectMaterialDeliveryDetailApi,
   downloadDeliveryPackingListApi,
   downloadDeliveryBillOfLadingApi,
 } from "@/api/projects.api";
-import type { ConstructionDelivery } from "@/types/projects.types";
+import { Card } from "@/components/ui/card";
+import { ProjectDetailsHeader } from "@/components/projects/details/ProjectDetailsHeader";
+import type { ConstructionDelivery, DeliveryCard, DeliveryStatusHistoryItem } from "@/types/projects.types";
+import { parseDeliveryDate } from "@/utils/deliveryDate";
+import { normalizeDelivery, toText } from "@/utils/normalizeDelivery";
+import { getDeliveryStaff } from "@/components/materials/deliveryStaff.utils";
+import DeliveryStaffCard from "@/components/materials/DeliveryStaffCard";
+import AssignDeliveryStaffDialog, {
+  type DeliveryStaffSlot,
+} from "@/components/materials/AssignDeliveryStaffDialog";
 
 const statusStyles: Record<string, { bg: string; text: string; dot: string; label: string }> = {
   scheduled: { bg: "bg-[#E6F0FF]", text: "text-[#155DFC]", dot: "bg-[#155DFC]", label: "Scheduled" },
@@ -47,7 +61,7 @@ const statusStyles: Record<string, { bg: string; text: string; dot: string; labe
 const formatDateTime = (dateStr?: string | null, timeStr?: string | null) => {
   if (!dateStr) return "-";
   try {
-    const d = new Date(dateStr);
+    const d = parseDeliveryDate(dateStr);
     if (isNaN(d.getTime())) return dateStr;
     const dateFormatted = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
     return `${dateFormatted}${timeStr ? `, ${timeStr}` : ""}`;
@@ -69,92 +83,317 @@ const getPocInitials = (name?: string | null) => {
   );
 };
 
+const CARD_CLASS = "p-5 sm:p-6 bg-white border border-gray-100 shadow-sm rounded-xl";
+const HEADING_CLASS = "text-base sm:text-lg font-bold text-gray-900 tracking-tight";
+
+interface SectionCardProps {
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+  /** Product tour anchor. */
+  tourId?: string;
+}
+
+// Card with the shared panel styling and a standard heading.
+function SectionCard({ title, children, className = "", tourId }: SectionCardProps) {
+  return (
+    <Card data-tour={tourId} className={`${CARD_CLASS} ${className}`}>
+      <h2 className={`${HEADING_CLASS} mb-4`}>{title}</h2>
+      {children}
+    </Card>
+  );
+}
+
+interface FieldProps {
+  icon: LucideIcon;
+  label: string;
+  value: React.ReactNode;
+  className?: string;
+}
+
+// Label/value pair in the style of ProjectSummaryCard.
+function Field({ icon: Icon, label, value, className = "" }: FieldProps) {
+  return (
+    <div className={`flex items-start gap-3 min-w-0 ${className}`}>
+      <Icon className="w-5 h-5 text-gray-400 shrink-0 mt-0.5" />
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-gray-500">{label}</p>
+        <p className="text-xs sm:text-sm font-semibold text-gray-900 mt-0.5 break-words">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+const SkeletonCard = ({ children }: { children: React.ReactNode }) => (
+  <div className="p-6 bg-white border border-gray-100 rounded-xl space-y-4">{children}</div>
+);
+
+const SkeletonFields = ({ count, cols }: { count: number; cols: string }) => (
+  <div className={`grid gap-4 sm:gap-6 ${cols}`}>
+    {Array.from({ length: count }, (_, n) => (
+      <div key={n} className="flex items-start gap-3">
+        <div className="w-5 h-5 bg-gray-200 rounded shrink-0" />
+        <div className="space-y-1.5">
+          <div className="w-20 h-3 bg-gray-200 rounded" />
+          <div className="w-28 h-4 bg-gray-100 rounded" />
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+function DeliveryDetailsSkeleton() {
+  return (
+    <div className="space-y-6 pb-12 max-w-7xl mx-auto animate-pulse">
+      <div className="flex items-center gap-4">
+        <div className="w-20 h-9 bg-gray-200 rounded-lg" />
+        <div className="w-64 h-8 bg-gray-200 rounded-md" />
+        <div className="w-24 h-6 bg-gray-200 rounded-full" />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
+        <div className="space-y-6 min-w-0">
+          <SkeletonCard>
+            <div className="w-32 h-5 bg-gray-200 rounded" />
+            <div className="h-14 bg-gray-50 rounded-lg" />
+          </SkeletonCard>
+          <SkeletonCard>
+            <div className="w-40 h-5 bg-gray-200 rounded" />
+            <SkeletonFields count={3} cols="grid-cols-1 sm:grid-cols-3" />
+          </SkeletonCard>
+          <SkeletonCard>
+            <div className="w-44 h-5 bg-gray-200 rounded" />
+            <SkeletonFields count={4} cols="grid-cols-1 sm:grid-cols-2" />
+          </SkeletonCard>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {[1, 2].map((n) => (
+              <SkeletonCard key={n}>
+                <div className="w-36 h-5 bg-gray-200 rounded" />
+                <SkeletonFields count={3} cols="grid-cols-1" />
+              </SkeletonCard>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-6 min-w-0">
+          {[1, 2, 3, 4].map((n) => (
+            <SkeletonCard key={n}>
+              <div className="w-36 h-5 bg-gray-200 rounded" />
+              <div className="h-20 bg-gray-50 rounded-lg" />
+            </SkeletonCard>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const CLOSED_STATUSES = ["delivered", "cancelled", "canceled"];
+
+const toTitleCase = (value: string) => value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// Params of the main list; they are part of its query key.
+const PROJECT_DELIVERIES_PARAMS = { limit: 100, sortBy: "DeliveryDate" };
+
+interface DeliveryRow {
+  id: string;
+  delivery: ConstructionDelivery;
+  isFreight: boolean;
+}
+
+const getRowDate = (d: ConstructionDelivery): Date | null => {
+  const value = d.schedule?.deliveryDate;
+  const date = value ? parseDeliveryDate(value) : null;
+  return date && !isNaN(date.getTime()) ? date : null;
+};
+
+// Plant freight list: the shape isn't documented, so accept a list or { deliveries: [...] }.
+const getFreightList = (res?: { data?: unknown }): unknown[] => {
+  const body = res?.data as { data?: unknown } | undefined;
+  const raw = (body?.data ?? body) as { deliveries?: unknown } | unknown[] | undefined;
+  const list = Array.isArray(raw) ? raw : raw?.deliveries;
+  return Array.isArray(list) ? list : [];
+};
+
+// Earliest open delivery dated today or later, else the most recent by date, else the first.
+const pickDefaultRow = (rows: DeliveryRow[]): DeliveryRow => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const dated = rows
+    .map((row) => ({ row, date: getRowDate(row.delivery) }))
+    .filter((item): item is { row: DeliveryRow; date: Date } => item.date !== null)
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+  const upcoming = dated.find(
+    ({ row, date }) => date >= today && !CLOSED_STATUSES.includes(row.delivery.status?.toLowerCase())
+  );
+  return upcoming?.row || dated[dated.length - 1]?.row || rows[0];
+};
+
+// Freight carries pickup/carrier/load fields. Calendar deliveries don't.
+const isFreightRecord = (d: ConstructionDelivery) =>
+  Boolean(d.pickupLocation || d.carrier || d.loadWeight || d.packageCount);
+
+interface DeliveryPickerProps {
+  rows: DeliveryRow[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+}
+
+// Native select: keyboard accessible, and mobile shows its own list for long lists.
+function DeliveryPicker({ rows, selectedId, onSelect }: DeliveryPickerProps) {
+  return (
+    <Card className="p-4 bg-white border border-gray-100 shadow-sm rounded-xl">
+      <label htmlFor="delivery-picker" className="block text-xs font-medium text-gray-500 mb-1.5">
+        Delivery ({rows.length})
+      </label>
+      <select
+        id="delivery-picker"
+        value={selectedId}
+        onChange={(e) => onSelect(e.target.value)}
+        className="w-full min-w-0 px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs sm:text-sm font-semibold text-gray-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-accent"
+      >
+        {rows.map(({ id, delivery, isFreight }) => {
+          const date = getRowDate(delivery);
+          const status = statusStyles[delivery.status?.toLowerCase()]?.label || toTitleCase(delivery.status || "scheduled");
+          const parts = [
+            delivery.deliveryNumber || id,
+            (delivery as { title?: string }).title,
+            date?.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+            status,
+            isFreight ? "Plant freight" : "",
+          ];
+          return (
+            <option key={id} value={id}>
+              {parts.filter(Boolean).join(" · ")}
+            </option>
+          );
+        })}
+      </select>
+    </Card>
+  );
+}
+
 export default function DeliveryDetailsPage() {
   const navigate = useNavigate();
   const { id: paramId, deliveryId: paramDeliveryId } = useParams<{ id?: string; deliveryId?: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Route can be /delivery-details/:id or /projects/:id/material-delivery or /projects/:id/delivery-details/:deliveryId
   const isMaterialDeliveryRoute = window.location.pathname.includes("/material-delivery");
-  const projectId = isMaterialDeliveryRoute ? paramId : "";
-  const initialDeliveryId = paramDeliveryId || (!isMaterialDeliveryRoute ? paramId : "") || searchParams.get("id") || "";
+  const projectId = isMaterialDeliveryRoute ? paramId || "" : "";
+  const urlDeliveryId = searchParams.get("id") || "";
+  const routeDeliveryId = paramDeliveryId || (!isMaterialDeliveryRoute ? paramId : "") || urlDeliveryId;
 
+  // The assign dialog belongs to one delivery; it never carries over to another.
+  const [assignTarget, setAssignTarget] = useState<{ deliveryId: string; slot: DeliveryStaffSlot } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [defaultRowId, setDefaultRowId] = useState("");
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // 1. If on /projects/:id/material-delivery, fetch project's material deliveries via GET /api/construction/projects/:leadId/material-deliveries
-  const {
-    data: projectDeliveriesRes,
-    isLoading: isProjectDeliveriesLoading,
-  } = useQuery({
-    queryKey: ["project-material-deliveries", projectId],
-    queryFn: () => getProjectMaterialDeliveriesApi(projectId!),
-    enabled: Boolean(isMaterialDeliveryRoute && projectId),
+  // 1. Material-delivery route: the project's deliveries, refreshed by DELIVERY_QUERY_KEYS on save.
+  const projectDeliveriesQuery = useQuery({
+    queryKey: ["deliveries", "project-page", projectId, PROJECT_DELIVERIES_PARAMS],
+    queryFn: () => getDeliveriesApi({ leadId: projectId, ...PROJECT_DELIVERIES_PARAMS }),
+    enabled: Boolean(projectId),
+    retry: 1,
+  });
+
+  // Plant freight list (read-only, no staff on rows).
+  const freightQuery = useQuery({
+    queryKey: ["project-material-deliveries", "list", projectId],
+    queryFn: () => getProjectMaterialDeliveriesApi(projectId),
+    enabled: Boolean(projectId),
     retry: false,
   });
 
-  // Parse list of deliveries returned from the project material-deliveries endpoint
-  const rawProjectDeliveries = projectDeliveriesRes?.data?.data || projectDeliveriesRes?.data;
-  const projectDeliveriesList: ConstructionDelivery[] = Array.isArray(rawProjectDeliveries?.deliveries)
-    ? rawProjectDeliveries.deliveries
-    : Array.isArray(rawProjectDeliveries)
-    ? rawProjectDeliveries
-    : rawProjectDeliveries?.delivery
-    ? [rawProjectDeliveries.delivery]
-    : rawProjectDeliveries?.deliveryId
-    ? [rawProjectDeliveries]
-    : [];
+  const projectDeliveries = projectDeliveriesQuery.data?.data?.data?.deliveries;
+  const freightDeliveries = freightQuery.data;
+  const rows = useMemo<DeliveryRow[]>(() => {
+    const main = (projectDeliveries || [])
+      .map(normalizeDelivery)
+      .map((delivery) => ({ id: delivery.deliveryId, delivery, isFreight: false }));
+    const known = new Set(main.map((row) => row.id));
+    const freight = getFreightList(freightDeliveries)
+      .map(normalizeDelivery)
+      .map((delivery) => ({ id: delivery.deliveryId, delivery, isFreight: true }))
+      .filter((row) => row.id && !known.has(row.id));
+    return [...main.filter((row) => row.id), ...freight];
+  }, [projectDeliveries, freightDeliveries]);
 
-  const firstProjectDelivery: ConstructionDelivery | undefined = projectDeliveriesList[0];
+  // Both lists settled, so the default can't change when the second one arrives.
+  const listsSettled = projectDeliveriesQuery.isSuccess && (freightQuery.isSuccess || freightQuery.isError);
 
-  // Also query project details as fallback
-  const { data: projectRes } = useQuery({
-    queryKey: ["project-details", projectId],
-    queryFn: () => getProjectDetailsApi(projectId!),
-    enabled: Boolean(isMaterialDeliveryRoute && projectId && !isProjectDeliveriesLoading && projectDeliveriesList.length === 0),
-    retry: false,
-  });
+  // Chosen once and kept, so background refetches don't move the user to another delivery.
+  const keptDefault = rows.find((row) => row.id === defaultRowId);
+  if (isMaterialDeliveryRoute && listsSettled && rows.length > 0 && !keptDefault) {
+    setDefaultRowId(pickDefaultRow(rows).id);
+  }
+  const selectedRow = isMaterialDeliveryRoute
+    ? rows.find((row) => row.id === urlDeliveryId) || keptDefault
+    : undefined;
+  const resolvedDeliveryId = isMaterialDeliveryRoute ? selectedRow?.id || "" : routeDeliveryId;
 
-  // Resolve the delivery ID (from URL, or from the project material-deliveries response)
-  const resolvedDeliveryId =
-    initialDeliveryId ||
-    firstProjectDelivery?.deliveryId ||
-    (firstProjectDelivery as any)?._id ||
-    projectRes?.data?.data?.deliveries?.[0]?._id ||
-    (!isMaterialDeliveryRoute ? paramId : "") ||
-    "";
+  const handleSelectDelivery = (id: string) => {
+    setAssignTarget(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("id", id);
+        return next;
+      },
+      { replace: true }
+    );
+  };
 
-  // 2. Fetch single delivery details via GET /api/construction/deliveries/:deliveryId
+  // 2. Single delivery: the saved card for deliveries, the plant detail for freight.
+  const isFreightRow = Boolean(selectedRow?.isFreight);
   const { data: deliveryRes, isLoading: isDeliveryLoading } = useQuery({
-    queryKey: ["delivery-details", resolvedDeliveryId],
-    queryFn: () => getDeliveryDetailsApi(resolvedDeliveryId),
+    queryKey: isFreightRow
+      ? ["project-material-deliveries", "detail", projectId, resolvedDeliveryId]
+      : ["delivery-details", resolvedDeliveryId],
+    queryFn: () =>
+      isFreightRow
+        ? getProjectMaterialDeliveryDetailApi(projectId, resolvedDeliveryId)
+        : getDeliveryDetailsApi(resolvedDeliveryId),
     enabled: Boolean(resolvedDeliveryId),
     retry: 1,
   });
 
+  // Freight detail is undocumented: data.delivery, else data, else the list row.
+  const detailData = deliveryRes?.data?.data as
+    | { delivery?: ConstructionDelivery; card?: DeliveryCard }
+    | undefined;
+  const detailDelivery = detailData?.delivery || (isFreightRow ? detailData : undefined);
+  const card = isFreightRow ? undefined : detailData?.card;
   const delivery: ConstructionDelivery | undefined =
-    deliveryRes?.data?.data?.delivery ||
-    firstProjectDelivery ||
-    (projectRes?.data?.data?.deliveries?.find(
-      (d) => d._id === resolvedDeliveryId || d.deliveryNumber === resolvedDeliveryId
-    ) as unknown as ConstructionDelivery) ||
-    (projectRes?.data?.data?.deliveries?.[0] as unknown as ConstructionDelivery);
+    detailDelivery || selectedRow
+      ? normalizeDelivery({
+          ...selectedRow?.delivery,
+          // Empty detail fields keep the list row's value.
+          ...Object.fromEntries(Object.entries(detailDelivery || {}).filter(([, v]) => v !== null && v !== "")),
+        })
+      : undefined;
 
-  const activeDownloadId = delivery?.deliveryId || (delivery as any)?._id || resolvedDeliveryId;
+  const staff = getDeliveryStaff(card, delivery);
+  const activeDeliveryId = card?.deliveryId || delivery?.deliveryId || resolvedDeliveryId;
+  const assignSlot = assignTarget?.deliveryId === activeDeliveryId ? assignTarget.slot : null;
+  const deliveryStatus = String(card?.status || delivery?.status || "").toLowerCase();
+  // The API rejects updates to delivered and cancelled deliveries, and construction can't edit plant freight.
+  const canAssignStaff = Boolean(
+    activeDeliveryId && delivery && !isFreightRow && !CLOSED_STATUSES.includes(deliveryStatus)
+  );
 
   // Download mutations
   const downloadPackingListMutation = useMutation({
-    mutationFn: () => downloadDeliveryPackingListApi(activeDownloadId),
+    mutationFn: () => downloadDeliveryPackingListApi(activeDeliveryId),
     onSuccess: (res) => {
       const blob = new Blob([res.data], { type: "application/pdf" });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `PackingList_${delivery?.deliveryNumber || activeDownloadId}.pdf`);
+      link.setAttribute("download", `PackingList_${delivery?.deliveryNumber || activeDeliveryId}.pdf`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -167,13 +406,13 @@ export default function DeliveryDetailsPage() {
   });
 
   const downloadBillOfLadingMutation = useMutation({
-    mutationFn: () => downloadDeliveryBillOfLadingApi(activeDownloadId),
+    mutationFn: () => downloadDeliveryBillOfLadingApi(activeDeliveryId),
     onSuccess: (res) => {
       const blob = new Blob([res.data], { type: "application/pdf" });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `BillOfLading_${delivery?.deliveryNumber || activeDownloadId}.pdf`);
+      link.setAttribute("download", `BillOfLading_${delivery?.deliveryNumber || activeDeliveryId}.pdf`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -193,35 +432,73 @@ export default function DeliveryDetailsPage() {
     }
   };
 
-  const isLoading =
-    (isMaterialDeliveryRoute ? isProjectDeliveriesLoading : isDeliveryLoading) && !delivery;
+  const retryLists = () => {
+    projectDeliveriesQuery.refetch();
+    if (freightQuery.isError) freightQuery.refetch();
+  };
 
-  if (isLoading) {
+  // isLoading is false for disabled queries and background refetches, so saves never blank the page.
+  // The material-delivery route stays in its skeleton until both lists settle and a delivery is chosen.
+  if (isMaterialDeliveryRoute) {
+    if (projectDeliveriesQuery.isLoading || (projectDeliveriesQuery.isSuccess && !listsSettled)) {
+      return <DeliveryDetailsSkeleton />;
+    }
+    // Without the main list every delivery would look like read-only freight, so don't guess.
+    const mainFailed = projectDeliveriesQuery.isError && !projectDeliveriesQuery.data;
+    const bothEmpty = rows.length === 0 && freightQuery.isSuccess;
+    if (mainFailed || (rows.length === 0 && !bothEmpty)) {
+      return (
+        <div className="max-w-4xl mx-auto py-16 px-4 text-center">
+          <div className="w-14 h-14 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
+            <AlertCircle className="w-7 h-7" />
+          </div>
+          <h2 className="text-xl font-bold text-gray-900 mb-2">Couldn't Load Deliveries</h2>
+          <p className="text-sm text-gray-500 mb-6 max-w-md mx-auto">
+            Something went wrong while loading this project's deliveries.
+          </p>
+          <button
+            onClick={retryLists}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-brand-accent hover:bg-[#1D4ED8] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+  } else if (isDeliveryLoading) {
+    return <DeliveryDetailsSkeleton />;
+  }
+
+  const picker = rows.length > 1 && selectedRow && (
+    <DeliveryPicker rows={rows} selectedId={selectedRow.id} onSelect={handleSelectDelivery} />
+  );
+
+  if (isDeliveryLoading) {
     return (
-      <div className="flex flex-col items-center justify-center py-32 gap-3 max-w-7xl mx-auto px-4">
-        <Loader2 className="w-9 h-9 text-[#2563EB] animate-spin" />
-        <p className="text-sm font-bold text-gray-600">Loading delivery details...</p>
+      <div className="space-y-6 max-w-7xl mx-auto">
+        {picker}
+        <DeliveryDetailsSkeleton />
       </div>
     );
   }
 
-  if (!delivery && !isLoading) {
+  if (!delivery) {
     return (
-      <div className="max-w-xl mx-auto py-24 px-4 text-center space-y-4">
-        <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto">
-          <AlertCircle className="w-6 h-6" />
+      <div className="max-w-4xl mx-auto py-16 px-4 text-center">
+        <div className="w-14 h-14 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
+          <AlertCircle className="w-7 h-7" />
         </div>
-        <h2 className="text-lg font-bold text-gray-900">
+        <h2 className="text-xl font-bold text-gray-900 mb-2">
           {isMaterialDeliveryRoute ? "No Material Delivery Found" : "Delivery Not Found"}
         </h2>
-        <p className="text-sm text-gray-500">
+        <p className="text-sm text-gray-500 mb-6 max-w-md mx-auto">
           {isMaterialDeliveryRoute
             ? "There are currently no confirmed or scheduled material deliveries for this project."
             : "The requested delivery details could not be found or loaded."}
         </p>
         <button
           onClick={handleBack}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-[#2563EB] text-white text-sm font-semibold rounded-lg hover:bg-[#1D4ED8] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-brand-accent hover:bg-[#1D4ED8] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{isMaterialDeliveryRoute ? "Back to Project" : "Go Back"}</span>
@@ -230,21 +507,20 @@ export default function DeliveryDetailsPage() {
     );
   }
 
-  const statusHistory = (delivery as any)?.statusHistory || [];
+  const statusHistory: DeliveryStatusHistoryItem[] = delivery.statusHistory || [];
   const activeStatus =
-    delivery?.status || (statusHistory.length > 0 ? statusHistory[statusHistory.length - 1]?.status : null) || "scheduled";
+    card?.status ||
+    delivery.status ||
+    (statusHistory.length > 0 ? statusHistory[statusHistory.length - 1]?.status : null) ||
+    "scheduled";
 
   const normStatus = (activeStatus || "").toLowerCase().replace(/[\s-]+/g, "_");
   const currentBadge = statusStyles[normStatus] || {
     bg: "bg-gray-100",
     text: "text-gray-700",
     dot: "bg-gray-500",
-    label: activeStatus ? activeStatus.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()) : "Scheduled",
+    label: activeStatus ? toTitleCase(activeStatus) : "Scheduled",
   };
-
-  const formattedStatusText = activeStatus
-    ? activeStatus.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase())
-    : "-";
 
   interface StatusStep {
     label: string;
@@ -254,57 +530,48 @@ export default function DeliveryDetailsPage() {
 
   const steps: StatusStep[] =
     statusHistory.length > 0
-      ? statusHistory.map((item: any, idx: number): StatusStep => {
+      ? statusHistory.map((item, idx): StatusStep => {
           const isCurrent = idx === statusHistory.length - 1;
           return {
-            label: item.status ? item.status.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()) : "-",
+            label: item.status ? toTitleCase(item.status) : "-",
             status: isCurrent ? "current" : "completed",
             timestamp: item.changedAt,
           };
         })
-      : activeStatus
-      ? [
-          {
-            label: formattedStatusText,
-            status: "current",
-            timestamp: undefined,
-          },
-        ]
-      : [];
+      : [{ label: toTitleCase(activeStatus), status: "current", timestamp: undefined }];
 
-  const del = delivery as any;
+  const del = delivery;
 
-  const deliveryNumber = del?.deliveryNumber || del?.deliveryId || resolvedDeliveryId || "-";
-  const projectName = del?.project?.projectName || del?.project?.jobId || projectRes?.data?.data?.project?.projectName || "-";
-  const receivingPoc = del?.receivingPoc || del?.siteContact?.contactName || del?.pocName || "-";
-  const pocPhone = del?.pickupContactPhone || del?.siteContact?.phone || del?.pocPhone || del?.carrier?.phone || "-";
-  const pocTitle = del?.siteContact?.contactTitle || "Site Receiving Lead";
-  const deliveryDate = formatDateTime(del?.schedule?.deliveryDate || del?.deliveryDate, null);
-  const timeWindow = del?.schedule?.deliveryTime || del?.schedule?.timings || "-";
-  const siteAddress = del?.deliveryLocation || del?.project?.location || "-";
-  const originAddress = del?.pickupLocation || "-";
-  const description = del?.description?.trim() || "-";
-  const materialType = del?.materialType?.trim() || "-";
-  const pickupDate = formatDateTime(del?.schedule?.pickupDate, null);
-  const pickupTime = del?.schedule?.pickupTime || "-";
-  const stagingArea = del?.stagingArea || "-";
-  const formattedWeight = del?.loadWeight ? `${Number(del.loadWeight).toLocaleString()} lbs` : "-";
-  const packageCount = del?.packageCount ? `${del.packageCount} Packages` : "-";
-  const loadingEquipment = del?.loadingEquipment?.length ? del.loadingEquipment.join(", ") : "-";
-  const notes = del?.notes || (del?.loadingEquipment?.length ? `Loading equipment required: ${del.loadingEquipment.join(", ")}` : "No special instructions provided.");
-  const carrierDriver = del?.carrier?.driverName || (typeof del?.carrier === "string" ? del.carrier : "-");
-  const carrierPhone = del?.carrier?.driverPhone || del?.carrier?.phone || "-";
-  const carrierEmail = del?.carrier?.email || "-";
-  const truckNumber = del?.carrier?.truckNumber || "-";
-
-  const etaText = del?.schedule?.deliveryTime
-    ? `ETA ${del.schedule.deliveryTime}`
-    : del?.schedule?.timings
-    ? del.schedule.timings
-    : null;
+  // The card's stagingArea holds the delivery's notes and its deliveryLocation the section/location.
+  // Freight (pickup, carrier or load fields present) uses stagingArea as a real staging area and
+  // keeps its notes in `notes`; a calendar delivery has no staging area, so stagingArea is its notes.
+  const isFreight = isFreightRow || isFreightRecord(del);
+  const deliveryNumber = card?.deliveryNumber || del.deliveryNumber || del.deliveryId || resolvedDeliveryId || "-";
+  const title = toText(card?.title, card?.loadDescription);
+  const projectName = card?.project?.projectName || del.project?.projectName || del.project?.jobId || "-";
+  const receivingPoc = del.receivingPoc || toText(del.siteContact?.contactName) || "-";
+  const pocPhone = del.pickupContactPhone || toText(del.siteContact?.phone) || del.carrier?.phone || "-";
+  const pocTitle = del.siteContact?.contactTitle || "Site Receiving Lead";
+  const deliveryDate = formatDateTime(card?.schedule?.deliveryDate || del.schedule?.deliveryDate, null);
+  const timeWindow = card?.schedule?.deliveryTime || del.schedule?.deliveryTime || del.schedule?.timings || "-";
+  const siteAddress = toText(card?.deliveryLocation, del.deliveryLocation, del.project?.location) || "-";
+  const originAddress = del.pickupLocation || "-";
+  const description = toText(card?.description, del.description) || "-";
+  const materialType = del.materialType || "-";
+  const pickupDate = formatDateTime(del.schedule?.pickupDate, null);
+  const pickupTime = del.schedule?.pickupTime || "-";
+  const stagingArea = (isFreight && toText(card?.stagingArea, del.stagingArea)) || "-";
+  const formattedWeight = del.loadWeight ? `${Number(del.loadWeight).toLocaleString()} lbs` : "-";
+  const packageCount = del.packageCount ? `${del.packageCount} Packages` : "-";
+  const loadingEquipment = del.loadingEquipment?.length ? del.loadingEquipment.join(", ") : "-";
+  const notes = (isFreight ? del.notes : toText(card?.stagingArea, del.notes, del.stagingArea)) || "-";
+  const carrierDriver = del.carrier?.driverName || "-";
+  const carrierPhone = del.carrier?.driverPhone || del.carrier?.phone || "-";
+  const carrierEmail = del.carrier?.email || "-";
+  const truckNumber = del.carrier?.truckNumber || "-";
 
   return (
-    <div className="space-y-6 pb-16 max-w-7xl mx-auto px-2 sm:px-4">
+    <div className="space-y-6 pb-12 max-w-7xl mx-auto">
       {/* Toast message */}
       {toastMessage && (
         <div className="fixed top-6 right-6 z-50 bg-emerald-600 text-white font-semibold px-5 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-in fade-in duration-200">
@@ -313,371 +580,175 @@ export default function DeliveryDetailsPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-wrap md:items-center justify-between gap-4 pt-2">
-        <div className="flex items-center gap-4">
-          <button
-            data-tour="delivery-back"
-            type="button"
-            onClick={handleBack}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 stroke-[2.5]" />
-            <span>Back</span>
-          </button>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
-                Delivery Details
-              </h1>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${currentBadge.bg} ${currentBadge.text}`}
-              >
-                {currentBadge.label}
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-gray-500 font-medium mt-0.5">
-              {deliveryNumber} {description !== "-" ? `• ${description}` : ""}
-            </p>
-          </div>
-        </div>
+      {picker}
 
-        <div data-tour="delivery-downloads" className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => downloadPackingListMutation.mutate()}
-            disabled={downloadPackingListMutation.isPending}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 text-xs sm:text-sm font-semibold rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {downloadPackingListMutation.isPending ? (
-              <Loader2 className="w-4 h-4 animate-spin text-gray-500" />
-            ) : (
-              <Download className="w-4 h-4 text-gray-500" />
-            )}
-            <span>Packing List</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadBillOfLadingMutation.mutate()}
-            disabled={downloadBillOfLadingMutation.isPending}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {downloadBillOfLadingMutation.isPending ? (
-              <Loader2 className="w-4 h-4 animate-spin text-white" />
-            ) : (
-              <FileText className="w-4 h-4" />
-            )}
-            <span>Bill of Lading</span>
-          </button>
+      {freightQuery.isError && (
+        <p className="text-xs font-medium text-amber-700">Plant freight couldn't be loaded.</p>
+      )}
+
+      {/* Header: back + title, status badge beside it (status is shown only here) */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div>
+          <ProjectDetailsHeader title={`Delivery Details- ${deliveryNumber}`} onBack={handleBack} />
         </div>
+        <span
+          data-tour="delivery-status"
+          className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold ${currentBadge.bg} ${currentBadge.text}`}
+        >
+          <span className={`w-2 h-2 rounded-full ${currentBadge.dot}`} />
+          {currentBadge.label}
+        </span>
       </div>
 
       {/* Main Grid Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6">
         {/* Left Column */}
-        <div className="space-y-6">
-          {/* Delivery Flow Banner */}
-          <div data-tour="delivery-flow" className="bg-[#F0F9FF] border border-[#BEE3F8]/60 rounded-2xl p-5 shadow-xs">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4">
-              Delivery Flow
-            </p>
-            <div className="flex items-center justify-between gap-4 px-2">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 bg-[#3182CE] rounded-xl flex items-center justify-center text-white shrink-0 shadow-xs">
-                  <Truck className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Origin</p>
-                  <p className="text-sm font-bold text-gray-900 leading-snug truncate" title={originAddress}>
-                    {originAddress}
-                  </p>
-                </div>
+        <div className="space-y-6 min-w-0">
+          {/* Delivery Flow (freight only) */}
+          {isFreight && (
+            <SectionCard tourId="delivery-flow" title="Delivery Flow">
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4">
+                <Field icon={Truck} label="Origin" value={originAddress} />
+                <ArrowRight className="hidden sm:block w-5 h-5 text-brand-accent shrink-0" />
+                <Field icon={MapPin} label="Destination" value={siteAddress} />
               </div>
+            </SectionCard>
+          )}
 
-              <div className="hidden sm:flex items-center gap-2 text-gray-300 shrink-0">
-                <span className="w-8 border-t border-dashed border-gray-300" />
-                <ArrowRight className="w-5 h-5 text-blue-500" />
-                <span className="w-8 border-t border-dashed border-gray-300" />
-              </div>
-
-              <div className="flex items-center gap-3 min-w-0 text-right sm:text-left">
-                <div className="w-10 h-10 bg-[#F97316] rounded-xl flex items-center justify-center text-white shrink-0 shadow-xs">
-                  <MapPin className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Destination</p>
-                  <p className="text-sm font-bold text-gray-900 leading-snug truncate" title={siteAddress}>
-                    {siteAddress}
-                  </p>
-                </div>
-              </div>
+          {/* Delivery Overview */}
+          <SectionCard tourId="delivery-overview" title="Delivery Overview">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
+              <Field icon={Building2} label="Project" value={projectName} />
+              <Field icon={Calendar} label="Delivery Date" value={deliveryDate} />
+              {timeWindow !== "-" && <Field icon={Clock} label="Time Window / ETA" value={timeWindow} />}
+              {!isFreight && siteAddress !== "-" && (
+                <Field icon={MapPin} label="Section / Location" value={siteAddress} className="sm:col-span-3" />
+              )}
             </div>
-          </div>
+          </SectionCard>
 
-          {/* Delivery Overview Card */}
-          <div data-tour="delivery-overview" className="bg-white border border-gray-100 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="flex justify-between items-center pb-2 border-b border-gray-100">
-              <h2 className="text-base sm:text-lg font-bold text-gray-900">
-                Delivery Overview
-              </h2>
-              <span
-                className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${currentBadge.bg} ${currentBadge.text}`}
-              >
-                {currentBadge.label}
-              </span>
+          {/* Delivery Information */}
+          <SectionCard title="Delivery Information">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+              {title && <Field icon={FileText} label="Title" value={title} className="sm:col-span-2" />}
+              <Field icon={Package} label="Description" value={description} className="sm:col-span-2" />
+              {notes !== "-" && (
+                <Field icon={StickyNote} label="Notes" value={notes} className="sm:col-span-2" />
+              )}
+              {materialType !== "-" && <Field icon={Layers} label="Material Type" value={materialType} />}
+              {pickupDate !== "-" && <Field icon={Calendar} label="Pickup Date" value={pickupDate} />}
+              {pickupTime !== "-" && <Field icon={Clock} label="Pickup Time" value={pickupTime} />}
+              {loadingEquipment !== "-" && (
+                <Field icon={Wrench} label="Required Loading Equipment" value={loadingEquipment} />
+              )}
             </div>
+          </SectionCard>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Project</p>
-                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>{projectName}</span>
+          {/* Carrier & Load (freight only) */}
+          {isFreight && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <SectionCard title="Carrier & Driver">
+                <div className="space-y-4">
+                  <Field icon={Truck} label="Driver" value={carrierDriver !== "-" ? carrierDriver : "Assigned Carrier"} />
+                  {truckNumber !== "-" && <Field icon={Truck} label="Truck" value={truckNumber} />}
+                  <Field icon={Phone} label="Phone" value={carrierPhone} />
+                  {carrierEmail !== "-" && <Field icon={Mail} label="Email" value={carrierEmail} />}
                 </div>
-              </div>
+              </SectionCard>
 
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Receiving POC</p>
-                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <User className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>{receivingPoc}</span>
+              <SectionCard title="Load & Quantity">
+                <div className="space-y-4">
+                  <Field icon={Scale} label="Load Weight" value={formattedWeight} />
+                  <Field icon={Boxes} label="Package Count" value={packageCount} />
+                  {stagingArea !== "-" && <Field icon={Warehouse} label="Staging Area" value={stagingArea} />}
                 </div>
-              </div>
-
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Delivery Date</p>
-                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>{deliveryDate}</span>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Time Window / ETA</p>
-                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <Clock className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>{timeWindow}</span>
-                </div>
-              </div>
-
-              <div className="sm:col-span-2 space-y-1">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Site Delivery Address</p>
-                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>{siteAddress}</span>
-                </div>
-              </div>
+              </SectionCard>
             </div>
-          </div>
-
-          {/* Delivery Information Card */}
-          <div className="bg-white border border-gray-100 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
-            <h2 className="text-base sm:text-lg font-bold text-gray-900 pb-2 border-b border-gray-100">
-              Delivery Information
-            </h2>
-
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Description</p>
-                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <Package className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>{description}</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Material Type</p>
-                  <p className="text-sm font-semibold text-gray-900">{materialType}</p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Pickup Date</p>
-                  <p className="text-sm font-semibold text-gray-900">{pickupDate}</p>
-                </div>
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Pickup Time</p>
-                  <p className="text-sm font-semibold text-gray-900">{pickupTime}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Carrier & Material Details Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Carrier Information */}
-            <div className="bg-white border border-gray-100 rounded-2xl p-5 shadow-xs space-y-3.5">
-              <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                <Truck className="w-4 h-4 text-blue-600" />
-                <span>Carrier & Driver</span>
-              </h3>
-              <p className="text-base font-bold text-gray-900">
-                {carrierDriver !== "-" ? carrierDriver : "Assigned Carrier"}
-              </p>
-              <div className="space-y-2 text-xs font-medium text-gray-600">
-                {truckNumber !== "-" && (
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-gray-400 uppercase text-[10px]">Truck:</span>
-                    <span className="font-bold text-gray-800">{truckNumber}</span>
-                  </div>
-                )}
-                <div className="flex items-center gap-2">
-                  <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                  <span>{carrierPhone}</span>
-                </div>
-                {carrierEmail !== "-" && (
-                  <div className="flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                    <span className="truncate">{carrierEmail}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Load & Material Metrics */}
-            <div className="bg-white border border-gray-100 rounded-2xl p-5 shadow-xs space-y-3.5">
-              <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                <Layers className="w-4 h-4 text-purple-600" />
-                <span>Load & Quantity</span>
-              </h3>
-              <div className="space-y-2 text-xs text-gray-700">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-gray-400 uppercase text-[11px]">Load Weight:</span>
-                  <span className="font-bold text-gray-900">{formattedWeight}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-gray-400 uppercase text-[11px]">Package Count:</span>
-                  <span className="font-bold text-gray-900">{packageCount}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-gray-400 uppercase text-[11px]">Staging Area:</span>
-                  <span className="font-bold text-gray-900">{stagingArea}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Site Instructions & Equipment */}
-          <div className="bg-white border border-gray-100 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
-            <h2 className="text-base sm:text-lg font-bold text-gray-900 pb-2 border-b border-gray-100">
-              Site Coordination & Instructions
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm">
-              <div className="space-y-1">
-                <p className="font-semibold text-gray-400 uppercase text-[11px] flex items-center gap-1.5">
-                  <Wrench className="w-3.5 h-3.5 text-gray-500" />
-                  <span>Required Loading Equipment</span>
-                </p>
-                <p className="font-medium text-gray-800">{loadingEquipment}</p>
-              </div>
-              <div className="space-y-1">
-                <p className="font-semibold text-gray-400 uppercase text-[11px]">Special Instructions / Notes</p>
-                <p className="font-medium text-gray-800 italic">{notes}</p>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Right Column / Sidebar */}
-        <div className="space-y-6">
-          {/* Delivery Status Card - Strictly read-only, NO update option */}
-          <div data-tour="delivery-status" className="bg-white border border-gray-100 rounded-2xl p-5 shadow-xs space-y-3.5">
-            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Delivery Status
-            </h2>
-            <div className="flex items-center justify-between p-3.5 bg-gray-50/80 rounded-xl border border-gray-100">
-              <div className="flex items-center gap-3">
-                <div className={`w-3 h-3 rounded-full ${currentBadge.dot}`} />
-                <div>
-                  <p className="text-sm font-bold text-gray-900">{formattedStatusText}</p>
-                  {etaText && (
-                    <p className="text-[11px] font-medium text-gray-500 mt-0.5">{etaText}</p>
-                  )}
+        <div className="space-y-6 min-w-0">
+          {/* Receiving Point of Contact (when known) */}
+          {(receivingPoc !== "-" || pocPhone !== "-") && (
+            <SectionCard tourId="delivery-poc" title="Receiving Point of Contact">
+              <div className="space-y-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-full bg-brand-light text-brand-blue flex items-center justify-center font-bold text-sm shrink-0">
+                    {getPocInitials(receivingPoc)}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-gray-900 break-words">{receivingPoc}</p>
+                    <p className="text-xs font-medium text-gray-500">{pocTitle}</p>
+                  </div>
                 </div>
+                <Field icon={Phone} label="Phone" value={pocPhone} />
               </div>
-              <span
-                className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${currentBadge.bg} ${currentBadge.text}`}
+            </SectionCard>
+          )}
+
+          {/* Delivery Staff */}
+          <SectionCard title="Delivery Staff">
+            <DeliveryStaffCard
+              projectManager={staff.projectManager}
+              installer={staff.installer}
+              staffReminder={staff.staffReminder}
+              onAssign={
+                canAssignStaff ? (slot) => setAssignTarget({ deliveryId: activeDeliveryId, slot }) : undefined
+              }
+            />
+          </SectionCard>
+
+          {canAssignStaff && (
+            <AssignDeliveryStaffDialog
+              key={activeDeliveryId}
+              slot={assignSlot}
+              onClose={() => setAssignTarget(null)}
+              deliveryId={activeDeliveryId}
+              deliveryNumber={card?.deliveryNumber || delivery.deliveryNumber}
+              current={assignSlot ? staff[assignSlot] : null}
+            />
+          )}
+
+          {/* Documents & Downloads (the only place the downloads live) */}
+          <SectionCard tourId="delivery-documents" title="Documents & Downloads">
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => downloadPackingListMutation.mutate()}
+                disabled={downloadPackingListMutation.isPending}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg transition-colors text-left cursor-pointer disabled:opacity-50"
               >
-                {currentBadge.label}
-              </span>
-            </div>
-            {stagingArea !== "-" && (
-              <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
-                <span className="font-semibold text-gray-400 uppercase text-[11px]">Staging Area</span>
-                <span className="font-bold text-gray-900">{stagingArea}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Receiving Point of Contact Card */}
-          <div data-tour="delivery-poc" className="bg-white border border-gray-100 rounded-2xl p-5 shadow-xs space-y-4">
-            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Receiving Point of Contact
-            </h2>
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0">
-                {getPocInitials(receivingPoc)}
-              </div>
-              <div className="min-w-0">
-                <p className="font-bold text-gray-900 text-sm truncate">{receivingPoc}</p>
-                <p className="text-xs text-gray-500 font-medium">{pocTitle}</p>
-              </div>
-            </div>
-            <div className="pt-2 border-t border-gray-50 flex items-center gap-2 text-xs text-gray-600 font-medium">
-              <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-              <span>{pocPhone}</span>
-            </div>
-          </div>
-
-          {/* Documents & Downloads */}
-          <div data-tour="delivery-documents" className="bg-white border border-gray-200/80 rounded-2xl p-5 shadow-xs space-y-3">
-            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">
-              Documents & Downloads
-            </h2>
-
-            {/* Download Packing List */}
-            <button
-              type="button"
-              onClick={() => downloadPackingListMutation.mutate()}
-              disabled={downloadPackingListMutation.isPending}
-              className="w-full flex items-center justify-between px-4 py-3 bg-white hover:bg-gray-50 border border-gray-200 rounded-xl transition-all shadow-2xs text-left cursor-pointer disabled:opacity-50"
-            >
-              <div className="flex items-center gap-3">
-                <Download className="w-4 h-4 text-blue-600 shrink-0" />
-                <span className="text-xs sm:text-sm font-semibold text-gray-800">
-                  Download Packing List
+                <span className="flex items-center gap-3 min-w-0">
+                  <Download className="w-4 h-4 text-brand-accent shrink-0" />
+                  <span className="text-xs sm:text-sm font-semibold text-gray-900">Download Packing List</span>
                 </span>
-              </div>
-              {downloadPackingListMutation.isPending && (
-                <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
-              )}
-            </button>
+                {downloadPackingListMutation.isPending && (
+                  <Loader2 className="w-4 h-4 text-brand-accent animate-spin shrink-0" />
+                )}
+              </button>
 
-            {/* Download Bill of Lading */}
-            <button
-              type="button"
-              onClick={() => downloadBillOfLadingMutation.mutate()}
-              disabled={downloadBillOfLadingMutation.isPending}
-              className="w-full flex items-center justify-between px-4 py-3 bg-white hover:bg-gray-50 border border-gray-200 rounded-xl transition-all shadow-2xs text-left cursor-pointer disabled:opacity-50"
-            >
-              <div className="flex items-center gap-3">
-                <FileText className="w-4 h-4 text-gray-600 shrink-0" />
-                <span className="text-xs sm:text-sm font-semibold text-gray-800">
-                  Download Bill of Lading (BOL)
+              <button
+                type="button"
+                onClick={() => downloadBillOfLadingMutation.mutate()}
+                disabled={downloadBillOfLadingMutation.isPending}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg transition-colors text-left cursor-pointer disabled:opacity-50"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <FileText className="w-4 h-4 text-brand-accent shrink-0" />
+                  <span className="text-xs sm:text-sm font-semibold text-gray-900">Download Bill of Lading (BOL)</span>
                 </span>
-              </div>
-              {downloadBillOfLadingMutation.isPending && (
-                <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
-              )}
-            </button>
-          </div>
+                {downloadBillOfLadingMutation.isPending && (
+                  <Loader2 className="w-4 h-4 text-brand-accent animate-spin shrink-0" />
+                )}
+              </button>
+            </div>
+          </SectionCard>
 
-          {/* Status History Card */}
-          <div data-tour="delivery-history" className="bg-white border border-gray-100 rounded-2xl p-5 shadow-xs space-y-4">
-            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Status History
-            </h2>
+          {/* Status History */}
+          <SectionCard tourId="delivery-history" title="Status History">
             {steps.length > 0 ? (
-              <div className="space-y-4 relative pl-4 border-l-2 border-blue-100 ml-2">
+              <div className="space-y-4 relative pl-4 border-l-2 border-brand-light ml-2">
                 {steps
                   .slice()
                   .reverse()
@@ -686,30 +757,28 @@ export default function DeliveryDetailsPage() {
                       <div
                         className={`absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full ${
                           step.status === "current"
-                            ? "bg-blue-600 ring-4 ring-blue-50"
+                            ? "bg-brand-accent ring-4 ring-brand-light"
                             : "bg-emerald-500 ring-4 ring-emerald-50"
                         }`}
                       />
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-gray-900">{step.label}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs sm:text-sm font-semibold text-gray-900">{step.label}</p>
                         {step.status === "current" && (
-                          <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full uppercase">
+                          <span className="text-[10px] font-bold text-brand-blue bg-brand-light px-2 py-0.5 rounded-full uppercase">
                             Current
                           </span>
                         )}
                       </div>
                       {step.timestamp && (
-                        <p className="text-[11px] text-gray-400">
-                          {formatDateTime(step.timestamp)}
-                        </p>
+                        <p className="text-xs font-medium text-gray-500">{formatDateTime(step.timestamp)}</p>
                       )}
                     </div>
                   ))}
               </div>
             ) : (
-              <p className="text-xs text-gray-400">No status history available.</p>
+              <p className="text-xs text-gray-500">No status history available.</p>
             )}
-          </div>
+          </SectionCard>
         </div>
       </div>
     </div>
