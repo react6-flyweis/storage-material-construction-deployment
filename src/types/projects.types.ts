@@ -86,6 +86,7 @@ export interface CalendarDelivery {
   deliveryNumber: string;
   status: string;
   description: string;
+  deliveryLocation?: string;
   project: CalendarDeliveryProject;
 }
 
@@ -259,6 +260,44 @@ export interface TasksApiResponse {
   data: TasksResponseData;
 }
 
+/** Project manager or installer who gets delivery reminders. */
+export interface DeliveryStaffContact {
+  directoryContactId?: string | null;
+  name?: string;
+  phone?: string;
+  email?: string;
+}
+
+export interface StaffReminder {
+  enabled?: boolean;
+  daysBeforeStart?: number;
+  dailyUntilDelivery?: boolean;
+  reminderDayOffsets?: number[];
+  channels?: { email?: boolean; sms?: boolean };
+}
+
+export interface DeliveryStaff {
+  projectManager?: DeliveryStaffContact | null;
+  installer?: DeliveryStaffContact | null;
+  staffReminder?: StaffReminder | null;
+}
+
+/** `data.card` from delivery detail / update; used to prefill the edit form. */
+export interface DeliveryCard extends DeliveryStaff {
+  deliveryId: string;
+  deliveryNumber?: string;
+  status?: string;
+  title?: string;
+  loadDescription?: string;
+  description?: string;
+  deliveryLocation?: string;
+  schedule?: Partial<DeliverySchedule>;
+  /** The delivery's notes; the API returns them under this name. */
+  stagingArea?: string;
+  attachments?: string[];
+  project?: DeliveryProject | null;
+}
+
 export interface DeliverySchedule {
   pickupDate: string | null;
   pickupTime: string;
@@ -299,7 +338,7 @@ export interface DeliveryStatusHistoryItem {
   description?: string;
 }
 
-export interface ConstructionDelivery {
+export interface ConstructionDelivery extends DeliveryStaff {
   deliveryId: string;
   deliveryNumber: string;
   status: string;
@@ -844,6 +883,7 @@ export interface DispatchVerificationQueryParams {
 
 export interface DeliveryDetailsResponseData {
   delivery: ConstructionDelivery;
+  card?: DeliveryCard;
 }
 
 export interface DeliveryDetailsApiResponse {
@@ -1405,7 +1445,7 @@ export interface BuildingDrawingsApiResponse {
   data: BuildingDrawingsResponseData;
 }
 
-export interface CreateDeliveryPayload {
+export interface CreateDeliveryPayload extends DeliveryStaff {
   title?: string;
   leadId: string;
   sectionLocation?: string;
@@ -1415,7 +1455,10 @@ export interface CreateDeliveryPayload {
   attachments?: string[];
 }
 
-export interface CreatedDeliveryData {
+/** Only changed fields are sent; the project can't be changed. */
+export type UpdateDeliveryPayload = Partial<Omit<CreateDeliveryPayload, "leadId">>;
+
+export interface CreatedDeliveryData extends DeliveryStaff {
   _id: string;
   deliveryNumber: string;
   status: string;
@@ -1434,6 +1477,15 @@ export interface CreateDeliveryApiResponse {
   message: string;
   data: {
     delivery: CreatedDeliveryData;
+  };
+}
+
+export interface UpdateDeliveryApiResponse {
+  success: boolean;
+  message: string;
+  data: {
+    delivery: CreatedDeliveryData;
+    card?: DeliveryCard;
   };
 }
 
