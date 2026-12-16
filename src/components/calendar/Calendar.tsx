@@ -12,6 +12,7 @@ import AddDeliveryDrawer from "../materials/AddDeliveryDrawer";
 import DeliveryDetailsModal from "../materials/DeliveryDetailsModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCalendarApi, getDeliveriesApi } from "../../api/projects.api";
+import { toDateInputValue } from "../../utils/deliveryDate";
 import type {
   CalendarDelivery,
   ConstructionDelivery,
@@ -83,7 +84,7 @@ export default function Calendar({
     const dates = projectDeliveries
       .map((d) => d.schedule?.deliveryDate || (d as unknown as { deliveryDate?: string }).deliveryDate)
       .filter((d): d is string => Boolean(d && dayjs(d).isValid()))
-      .map((d) => dayjs(d).format("YYYY-MM-DD"));
+      .map((d) => toDateInputValue(d));
     return Array.from(new Set(dates)).sort((a, b) => dayjs(a).valueOf() - dayjs(b).valueOf());
   }, [projectDeliveries]);
 
@@ -196,7 +197,7 @@ export default function Calendar({
     if (!isProjectSelected) return [];
     return projectDeliveries.filter((d) => {
       const dDate = d.schedule?.deliveryDate || (d as unknown as { deliveryDate?: string }).deliveryDate;
-      return dDate && dayjs(dDate).format("YYYY-MM-DD") === selectedDateStr;
+      return dDate && toDateInputValue(dDate) === selectedDateStr;
     });
   }, [isProjectSelected, projectDeliveries, selectedDateStr]);
 
@@ -277,7 +278,7 @@ export default function Calendar({
                     const dDate =
                       d.schedule?.deliveryDate ||
                       (d as unknown as { deliveryDate?: string }).deliveryDate;
-                    return dDate && dayjs(dDate).format("YYYY-MM-DD") === dateStr;
+                    return dDate && toDateInputValue(dDate) === dateStr;
                   })
                 : [];
 
@@ -497,7 +498,8 @@ export default function Calendar({
                           Section/Location
                         </p>
                         <p className="text-xs font-bold text-gray-800 mt-0.5 truncate">
-                          {delivery.project?.location ||
+                          {delivery.deliveryLocation ||
+                            delivery.project?.location ||
                             delivery.project?.projectName ||
                             "Building Site"}
                         </p>
