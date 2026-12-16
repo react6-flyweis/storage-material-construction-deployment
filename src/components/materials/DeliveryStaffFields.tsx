@@ -1,6 +1,9 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Controller, useFormContext, useWatch } from "react-hook-form";
-import { AlertCircle, AlertTriangle, Mail, Phone, Smartphone, User } from "lucide-react";
+import { AlertCircle, AlertTriangle, BookUser, Mail, Phone, Smartphone, User } from "lucide-react";
+import { getDeliveryStaffContactsApi } from "../../api/projects.api";
+import type { DeliveryStaffRole, SavedDeliveryStaffContact } from "../../types/projects.types";
 import {
   parseReminderDays,
   type DeliveryStaffFormValues,
@@ -53,25 +56,132 @@ interface StaffContactFieldsProps {
   title?: string;
 }
 
-/** Name, phone and email for one staff member. */
+const STAFF_ROLE: Record<StaffContactFieldsProps["name"], DeliveryStaffRole> = {
+  projectManager: "project_manager",
+  installer: "installer",
+};
+
+function useDebouncedValue<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
+
+/** Name (with saved-contact suggestions), phone and email for one staff member. */
 export function StaffContactFields({ name, title }: StaffContactFieldsProps) {
   const {
     register,
+    control,
     setValue,
     getValues,
+    trigger,
     formState: { errors },
   } = useFormContext<DeliveryStaffFormValues>();
   const id = useId();
+  const listId = `${id}-contacts`;
   const fieldErrors = errors[name];
+  const role = STAFF_ROLE[name];
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  // Only text typed since focusing narrows the list.
+  const [typed, setTyped] = useState("");
+  const debouncedTyped = useDebouncedValue(typed.trim(), 300);
+  const search = typed.trim() ? debouncedTyped : "";
+  const directoryContactId = useWatch({ control, name: `${name}.directoryContactId` });
+
+  const { data, isFetching, isError } = useQuery({
+    queryKey: ["delivery-staff-contacts", { role, search }],
+    queryFn: async () => (await getDeliveryStaffContactsApi({ role, search: search || undefined })).data,
+    enabled: isOpen,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+    retry: 1,
+  });
+  const contacts = data?.data?.contacts ?? [];
+  const activeContact = contacts.find((c) => c._id === activeId);
+  const optionId = (contactId: string) => `${id}-option-${contactId}`;
+
+  useEffect(() => {
+    if (isOpen && activeId) {
+      document.getElementById(`${id}-option-${activeId}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [id, isOpen, activeId]);
 
   // Edited details no longer match the directory contact they came from.
   const clearDirectoryLink = () => {
     if (getValues(`${name}.directoryContactId`)) setValue(`${name}.directoryContactId`, null);
   };
 
+  const selectContact = (contact: SavedDeliveryStaffContact) => {
+    const opts = { shouldDirty: true };
+    setValue(`${name}.directoryContactId`, contact._id, opts);
+    setValue(`${name}.name`, contact.name || "", opts);
+    setValue(`${name}.phone`, contact.phone || "", opts);
+    setValue(`${name}.email`, contact.email || "", opts);
+    // Validate once all are filled; "phone or email" needs both values.
+    void trigger(name);
+    setIsOpen(false);
+    setActiveId(null);
+    setTyped("");
+  };
+
+  const moveActive = (step: 1 | -1) => {
+    const index = contacts.findIndex((c) => c._id === activeId);
+    const next = index === -1 ? (step === 1 ? 0 : contacts.length - 1) : (index + step + contacts.length) % contacts.length;
+    setActiveId(contacts[next]._id);
+  };
+
+  const handleNameKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      if (isOpen) {
+        e.stopPropagation();
+        setIsOpen(false);
+      }
+      return;
+    }
+    if (!isOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setIsOpen(true);
+      }
+      return;
+    }
+    if (contacts.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      moveActive(e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Enter" && activeContact) {
+      e.preventDefault();
+      selectContact(activeContact);
+    }
+  };
+
+  const nameField = register(`${name}.name`, {
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+      clearDirectoryLink();
+      setTyped(e.target.value);
+      setActiveId(null);
+      setIsOpen(true);
+    },
+  });
+  const listVisible = isOpen && contacts.length > 0;
+
   return (
     <div className="space-y-3">
-      {title && <h4 className="text-sm font-bold text-gray-900">{title}</h4>}
+      {(title || directoryContactId) && (
+        <div className="flex items-center justify-between gap-2">
+          {title && <h4 className="text-sm font-bold text-gray-900">{title}</h4>}
+          {directoryContactId && (
+            <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+              <BookUser className="w-3 h-3" /> Saved contact
+            </span>
+          )}
+        </div>
+      )}
 
       <div>
         <label htmlFor={`${id}-name`} className={labelClass}>
@@ -83,11 +193,65 @@ export function StaffContactFields({ name, title }: StaffContactFieldsProps) {
             id={`${id}-name`}
             type="text"
             autoComplete="off"
-            placeholder="Full name"
+            placeholder="Type to search saved contacts"
+            role="combobox"
+            aria-expanded={isOpen}
+            aria-controls={listVisible ? listId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={listVisible && activeContact ? optionId(activeContact._id) : undefined}
             aria-invalid={!!fieldErrors?.name}
-            {...register(`${name}.name`, { onChange: clearDirectoryLink })}
+            {...nameField}
+            onFocus={() => {
+              setTyped("");
+              setActiveId(null);
+              setIsOpen(true);
+            }}
+            onClick={() => setIsOpen(true)}
+            onBlur={(e) => {
+              nameField.onBlur(e);
+              setIsOpen(false);
+            }}
+            onKeyDown={handleNameKeyDown}
             className={inputClass}
           />
+
+          {isOpen && (
+            <div
+              // Keeps focus in the input, so picking or scrolling doesn't close the list.
+              onMouseDown={(e) => e.preventDefault()}
+              className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-lg py-1 text-sm"
+            >
+              {contacts.length > 0 ? (
+                <ul id={listId} role="listbox" aria-label="Saved contacts">
+                  {contacts.map((contact) => (
+                    <li
+                      key={contact._id}
+                      id={optionId(contact._id)}
+                      role="option"
+                      aria-selected={contact._id === activeId}
+                      onClick={() => selectContact(contact)}
+                      className={`px-4 py-2 cursor-pointer ${
+                        contact._id === activeId ? "bg-blue-50" : "hover:bg-gray-50"
+                      }`}
+                    >
+                      <p className="font-semibold text-gray-900">{contact.name || "Unnamed"}</p>
+                      <p className="text-xs text-gray-500 truncate">
+                        {[contact.phone, contact.email].filter(Boolean).join(" · ") || "No phone or email"}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status" className="px-4 py-2.5 text-gray-500">
+                  {isFetching
+                    ? "Searching saved contacts…"
+                    : isError
+                      ? "Couldn't load saved contacts. You can still type the details."
+                      : "No saved contacts found. New details are saved with the delivery."}
+                </p>
+              )}
+            </div>
+          )}
         </div>
         <FieldError message={fieldErrors?.name?.message} />
       </div>
