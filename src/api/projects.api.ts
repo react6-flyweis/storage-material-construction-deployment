@@ -49,6 +49,10 @@ import type {
   MediaDocument,
   CreateDeliveryPayload,
   CreateDeliveryApiResponse,
+  UpdateDeliveryPayload,
+  UpdateDeliveryApiResponse,
+  GetDeliveryStaffContactsParams,
+  DeliveryStaffContactsApiResponse,
   WorkLogsApiResponse,
   GetWorkLogsParams,
   ConstructionPhasesApiResponse,
@@ -228,7 +232,15 @@ export const createDeliveryApi = (payload: CreateDeliveryPayload) => {
   return axiosInstance.post<CreateDeliveryApiResponse>("/construction/deliveries", payload);
 };
 
-export type { CreateDeliveryPayload, CreateDeliveryApiResponse };
+export const updateDeliveryApi = (deliveryId: string, payload: UpdateDeliveryPayload) => {
+  return axiosInstance.patch<UpdateDeliveryApiResponse>(`/construction/deliveries/${deliveryId}`, payload);
+};
+
+export const getDeliveryStaffContactsApi = (params: GetDeliveryStaffContactsParams) => {
+  return axiosInstance.get<DeliveryStaffContactsApiResponse>("/construction/delivery-staff-contacts", { params });
+};
+
+export type { CreateDeliveryPayload, CreateDeliveryApiResponse, UpdateDeliveryPayload };
 
 export const getDashboardFiltersApi = () => {
   return axiosInstance.get<DashboardFiltersApiResponse>("/construction/dashboard/filters");
@@ -569,6 +581,11 @@ export type { BuildingDrawingsApiResponse };
 
 export const getProjectMaterialDeliveriesApi = (leadId: string) => {
   return axiosInstance.get(`/construction/projects/${leadId}/material-deliveries`);
+};
+
+/** Plant freight detail, including staff. Read-only: construction can't edit freight. */
+export const getProjectMaterialDeliveryDetailApi = (leadId: string, deliveryId: string) => {
+  return axiosInstance.get(`/construction/projects/${leadId}/material-deliveries/${deliveryId}/detail`);
 };
 
 export const getProjectPhasesApi = (

@@ -29,6 +29,7 @@ import {
 } from "../api/projects.api";
 import type { DeliveriesQueryParams } from "../types/projects.types";
 import { downloadFileFromResponse } from "../lib/downloadUtils";
+import { parseDeliveryDate } from "../utils/deliveryDate";
 import ProjectSelector from "../components/common/ProjectSelector";
 import CustomSelect from "../components/common/CustomSelect";
 import UpdateSiteContactModal from "../components/common/UpdateSiteContactModal";
@@ -405,7 +406,7 @@ export default function DeliveryTracking() {
     // Format pickup date/time
     let pickupStr = "-";
     if (item.schedule?.pickupDate) {
-      const pDate = new Date(item.schedule.pickupDate);
+      const pDate = parseDeliveryDate(item.schedule.pickupDate);
       const dateOptions: Intl.DateTimeFormatOptions = {
         month: "short",
         day: "numeric",
@@ -417,7 +418,7 @@ export default function DeliveryTracking() {
     // Format delivery date/time
     let deliveryStr = "-";
     if (item.schedule?.deliveryDate) {
-      const dDate = new Date(item.schedule.deliveryDate);
+      const dDate = parseDeliveryDate(item.schedule.deliveryDate);
       const dateOptions: Intl.DateTimeFormatOptions = {
         month: "short",
         day: "numeric",

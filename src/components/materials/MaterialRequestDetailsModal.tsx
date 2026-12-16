@@ -13,6 +13,7 @@ import type {
   Task,
   MaterialRequest,
 } from "../../types/projects.types";
+import { parseDeliveryDate } from "../../utils/deliveryDate";
 import Modal from "../common/Modal";
 
 interface ExtendedRequestUser {
@@ -42,7 +43,7 @@ const formatDateTime = (dateStr: string | null | undefined) => {
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return { date: "-", time: "" };
 
-  const date = d.toLocaleDateString("en-US", {
+  const date = parseDeliveryDate(dateStr).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",

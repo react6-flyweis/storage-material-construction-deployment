@@ -17,6 +17,7 @@ import {
 import { AlertCircle, RefreshCw, ArrowLeft } from "lucide-react";
 import ScanQRCodeModal from "@/components/common/ScanQRCodeModal";
 import BundleDetailsModal from "@/components/common/BundleDetailsModal";
+import { parseDeliveryDate } from "@/utils/deliveryDate";
 
 export default function ProjectViewPage() {
   const navigate = useNavigate();
@@ -89,7 +90,7 @@ export default function ProjectViewPage() {
       if (del.deliveryDate) {
         const d = new Date(del.deliveryDate);
         if (!isNaN(d.getTime())) {
-          dateStr = d.toLocaleDateString("en-US", {
+          dateStr = parseDeliveryDate(del.deliveryDate).toLocaleDateString("en-US", {
             month: "short",
             day: "numeric",
             year: "numeric",
