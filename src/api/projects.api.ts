@@ -51,6 +51,8 @@ import type {
   CreateDeliveryApiResponse,
   UpdateDeliveryPayload,
   UpdateDeliveryApiResponse,
+  GetDeliveryStaffContactsParams,
+  DeliveryStaffContactsApiResponse,
   WorkLogsApiResponse,
   GetWorkLogsParams,
   ConstructionPhasesApiResponse,
@@ -232,6 +234,10 @@ export const createDeliveryApi = (payload: CreateDeliveryPayload) => {
 
 export const updateDeliveryApi = (deliveryId: string, payload: UpdateDeliveryPayload) => {
   return axiosInstance.patch<UpdateDeliveryApiResponse>(`/construction/deliveries/${deliveryId}`, payload);
+};
+
+export const getDeliveryStaffContactsApi = (params: GetDeliveryStaffContactsParams) => {
+  return axiosInstance.get<DeliveryStaffContactsApiResponse>("/construction/delivery-staff-contacts", { params });
 };
 
 export type { CreateDeliveryPayload, CreateDeliveryApiResponse, UpdateDeliveryPayload };
