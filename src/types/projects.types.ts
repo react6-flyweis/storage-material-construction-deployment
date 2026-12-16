@@ -268,6 +268,29 @@ export interface DeliveryStaffContact {
   email?: string;
 }
 
+export type DeliveryStaffRole = "project_manager" | "installer";
+
+export interface SavedDeliveryStaffContact {
+  _id: string;
+  role: DeliveryStaffRole;
+  name: string;
+  phone?: string;
+  email?: string;
+  lastUsedAt?: string;
+}
+
+export interface GetDeliveryStaffContactsParams {
+  role: DeliveryStaffRole;
+  search?: string;
+}
+
+export interface DeliveryStaffContactsApiResponse {
+  success: boolean;
+  data: {
+    contacts: SavedDeliveryStaffContact[];
+  };
+}
+
 export interface StaffReminder {
   enabled?: boolean;
   daysBeforeStart?: number;
