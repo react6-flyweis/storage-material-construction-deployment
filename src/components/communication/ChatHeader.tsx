@@ -69,7 +69,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   {typingText}
                 </span>
               ) : activeChat.type === "group" ? (
-                `${activeChat.membersCount || 2} members`
+                `${activeChat.membersCount ?? 0} members`
               ) : (
                 <span className="flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />

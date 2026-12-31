@@ -120,15 +120,16 @@ export default function Projects() {
   const [selectedProjectObj, setSelectedProjectObj] = useState<Project | null>(
     null,
   );
+  const [onlyWithDeliveries, setOnlyWithDeliveries] = useState(false);
 
-  // Query for paginated projects list with hasDelivery=true
+  // Query for paginated projects list
   const { data, isLoading, error } = useQuery({
-    queryKey: ["projects", page, limit, true],
+    queryKey: ["projects", page, limit, onlyWithDeliveries],
     queryFn: () =>
       getProjectsApi({
         page,
         limit,
-        hasDelivery: true,
+        ...(onlyWithDeliveries ? { hasDelivery: true } : {}),
       }),
     enabled: activeTab === "project",
   });
@@ -268,8 +269,28 @@ export default function Projects() {
         <div className="space-y-4">
           {/* Project List Card - crisp, clean, not rounded */}
           <div data-tour="projects-list" className="bg-white rounded-md shadow-2xs border border-gray-200/80 overflow-hidden">
-            <div className="px-6 py-4">
-              <h2 className="text-sm font-bold text-gray-900">Project List</h2>
+            <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-sm font-bold text-gray-900">Project List</h2>
+                {!isLoading && (
+                  <span className="text-xs font-medium text-gray-500">
+                    {total} {total === 1 ? "project" : "projects"}
+                    {onlyWithDeliveries ? " with deliveries" : ""}
+                  </span>
+                )}
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyWithDeliveries}
+                  onChange={(e) => {
+                    setOnlyWithDeliveries(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                />
+                Only with deliveries
+              </label>
             </div>
 
             <div className="overflow-x-auto scroll-hide">

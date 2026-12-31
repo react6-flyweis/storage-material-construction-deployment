@@ -271,6 +271,37 @@ export default function BOMFilesDetailsPage() {
         </div>
 
         <div className="p-6 sm:p-8 space-y-7">
+          {isBomLoading ? (
+            <div className="space-y-6 animate-pulse">
+              <div className="bg-[#F8FAFC] border border-gray-100 rounded-xl p-5 sm:p-6 max-w-sm space-y-3.5">
+                <div className="h-5 w-32 bg-gray-200 rounded" />
+                <div className="space-y-2.5">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="flex justify-between items-center">
+                      <div className="h-4 w-28 bg-gray-200 rounded" />
+                      <div className="h-4 w-16 bg-gray-200 rounded" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="h-10 w-full bg-gray-100 rounded-lg" />
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="h-12 w-full bg-gray-50 rounded-lg border border-gray-100" />
+                ))}
+              </div>
+            </div>
+          ) : !consolidatedBOM ? (
+            <div className="flex flex-col items-center justify-center py-12 px-4 text-center space-y-3 bg-[#F8FAFC] rounded-xl border border-gray-100">
+              <h3 className="text-lg font-bold text-gray-900">
+                Consolidated BOM Not Found
+              </h3>
+              <p className="text-sm text-gray-500 max-w-md">
+                No BOM has been uploaded for this project yet. The plant team uploads BOM files in the Plant panel; items, weight, panel area and cost appear here once it is processed.
+              </p>
+            </div>
+          ) : (
+            <>
           {/* BOM Summary Section */}
           <div data-tour="bom-summary" className="bg-[#F8FAFC] border border-gray-100 rounded-xl p-5 sm:p-6 max-w-sm space-y-3.5">
             <h3 className="text-base font-bold text-gray-900 tracking-tight">
@@ -566,6 +597,8 @@ export default function BOMFilesDetailsPage() {
               )}
             </table>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

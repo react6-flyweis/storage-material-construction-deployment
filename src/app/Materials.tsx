@@ -212,16 +212,15 @@ export default function Materials() {
         return `${months[s.getMonth()]} ${s.getDate()} - ${months[e.getMonth()]} ${e.getDate()}, ${e.getFullYear()}`;
       }
     }
-    return "May 1 - May 31, 2025";
+    return "All dates";
   }, [startDateFilter, endDateFilter]);
 
-  // Stat cards configuration strictly matching screenshot
   const statCards = [
     {
       key: "total",
       title: "Total Requests",
-      value: statsData?.totalRequests ?? 48,
-      subtext: "All Payment Requests",
+      value: statsData?.totalRequests ?? 0,
+      subtext: "All Material Requests",
       theme: "purple" as const,
       iconBg: "bg-[#F5F3FF]",
       borderColor: "border-[#DDD6FE]",
@@ -244,10 +243,10 @@ export default function Materials() {
     {
       key: "pending",
       title: "Pending",
-      value: statsData?.pending ?? 18,
+      value: statsData?.pending ?? 0,
       subtext: (statsData as any)?.pendingAmount
-        ? `$${Number((statsData as any).pendingAmount).toLocaleString("en-US", { minimumFractionDigits: 3 })}`
-        : "$245,680.150",
+        ? `$${Number((statsData as any).pendingAmount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : "$0.00",
       theme: "green" as const,
       iconBg: "bg-[#F0FDF4]",
       borderColor: "border-[#BBF7D0]",
@@ -269,10 +268,10 @@ export default function Materials() {
     {
       key: "approved",
       title: "Approved",
-      value: statsData?.approved ?? 22,
+      value: statsData?.approved ?? 0,
       subtext: (statsData as any)?.approvedAmount
-        ? `${Number((statsData as any).approvedAmount).toLocaleString("en-US", { minimumFractionDigits: 2 })}`
-        : "582,390.75",
+        ? `$${Number((statsData as any).approvedAmount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : "$0.00",
       theme: "amber" as const,
       iconBg: "bg-[#FEFCE8]",
       borderColor: "border-[#FEF08A]",
@@ -294,10 +293,10 @@ export default function Materials() {
     {
       key: "rejected",
       title: "Rejected",
-      value: statsData?.rejected ?? 6,
+      value: statsData?.rejected ?? 0,
       subtext: (statsData as any)?.rejectedAmount
-        ? `${Number((statsData as any).rejectedAmount).toLocaleString("en-US", { minimumFractionDigits: 2 })}`
-        : "578,420.20",
+        ? `$${Number((statsData as any).rejectedAmount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : "$0.00",
       theme: "red" as const,
       iconBg: "bg-[#FEF2F2]",
       borderColor: "border-[#FECACA]",
@@ -365,7 +364,7 @@ export default function Materials() {
             className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-md transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            Requests Material
+            Request Material
           </button>
         </div>
       </div>
@@ -580,7 +579,7 @@ export default function Materials() {
       <div data-tour="materials-table" className="bg-white rounded-lg border border-gray-100 shadow-2xs overflow-hidden flex flex-col">
         <div className="p-5 pb-4 flex items-center justify-between">
           <h3 className="text-sm sm:text-base font-bold text-gray-900">
-            Material Request ({total || 54})
+            Material Requests ({total})
           </h3>
         </div>
 
