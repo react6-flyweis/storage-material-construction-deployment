@@ -164,11 +164,25 @@ export default function ProjectDrawingsPage() {
       projectItem?.documents || (Array.isArray(resData) ? resData : []) || [];
 
     return docs.map((doc: any) => {
-      const isVid = doc.type === "video" || isVideoFile(doc.name || doc.url);
+      const fileRef = doc.name || doc.url;
+      const isVid = doc.type === "video" || isVideoFile(fileRef);
+      const isImg = !isVid && isImageFile(fileRef);
+      const kind: "drawing" | "photo" | "video" = isVid
+        ? "video"
+        : isImg
+          ? "photo"
+          : "drawing";
+      const docLabel = /^\s*\[(drawing|shipper|shipper set|drawing set)\]/i.test(
+        doc.name ?? "",
+      )
+        ? "Drawing"
+        : "File";
+      const badge = isVid ? "Video" : isImg ? "Photo" : docLabel;
+
       return {
         id: doc._id || doc.url,
-        name: doc.name || (isVid ? "Site Video" : "Site Photo"),
-        version: isVid ? "Video" : "Photo",
+        name: doc.name || (isVid ? "Site Video" : isImg ? "Site Photo" : docLabel),
+        version: badge,
         versionNumber: 1,
         status: normalizeDrawingStatus(doc.approvalStatus),
         rawStatus: doc.approvalStatus || "approved",
@@ -176,12 +190,12 @@ export default function ProjectDrawingsPage() {
         customerSuggestions: doc.customerSuggestions,
         comments: doc.comments,
         fileUrl: doc.url,
-        thumbnailUrl: isImageFile(doc.name || doc.url) ? doc.url : undefined,
+        thumbnailUrl: isImg ? doc.url : undefined,
         uploadedAt: doc.uploadedAt || "",
         reviewedAt: "",
         uploadedBy: doc.uploadedBy || "Site Construction",
         location: projectData?.location || "Site Yard",
-        type: (isVid ? "video" : "photo") as "drawing" | "photo" | "video",
+        type: kind,
       };
     });
   }, [leadMediaRes, projectData]);

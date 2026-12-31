@@ -184,7 +184,7 @@ export default function Dashboard() {
   const stats = [
     {
       key: "total",
-      title: "Total Projects",
+      title: "Active Projects",
       value: isLoading ? "..." : (projectStats?.total ?? 0),
       iconBg: "#FA5A16",
       iconsvg: <ClockPlus size={18} className="text-white" strokeWidth={2.2} />,
