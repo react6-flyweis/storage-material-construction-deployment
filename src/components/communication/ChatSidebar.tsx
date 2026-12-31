@@ -180,7 +180,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                       id: groupId,
                       name: group.name,
                       category: "Group",
-                      membersCount: group.memberCount || 2,
+                      membersCount: group.memberCount ?? 0,
                       avatar: group.avatar,
                       color: "bg-[#2563EB]",
                     })
@@ -221,7 +221,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                         )}
                       </div>
                       <span className="text-[11px] text-gray-400 block truncate">
-                        {group.lastMessage || `${group.memberCount || 2} members`}
+                        {group.lastMessage || `${group.memberCount ?? 0} members`}
                       </span>
                     </div>
                   </div>
