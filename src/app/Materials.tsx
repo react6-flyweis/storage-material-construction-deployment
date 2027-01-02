@@ -760,49 +760,40 @@ export default function Materials() {
                 );
               })
             ) : (
-              <>
-                <button
-                  onClick={() => setPage(1)}
-                  className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded text-xs font-medium transition-colors ${
-                    page === 1
-                      ? "border border-indigo-500 text-indigo-600 bg-white font-semibold"
-                      : "text-gray-500 hover:text-gray-800"
-                  }`}
-                >
-                  1
-                </button>
-                <button
-                  onClick={() => setPage(2)}
-                  className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded text-xs font-medium transition-colors ${
-                    page === 2
-                      ? "border border-indigo-500 text-indigo-600 bg-white font-semibold"
-                      : "text-gray-500 hover:text-gray-800"
-                  }`}
-                >
-                  2
-                </button>
-                <button
-                  onClick={() => setPage(3)}
-                  className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded text-xs font-medium transition-colors ${
-                    page === 3
-                      ? "border border-indigo-500 text-indigo-600 bg-white font-semibold"
-                      : "text-gray-500 hover:text-gray-800"
-                  }`}
-                >
-                  3
-                </button>
-                <span className="w-5 text-center text-xs text-gray-400">...</span>
-                <button
-                  onClick={() => setPage(totalPages)}
-                  className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded text-xs font-medium transition-colors ${
-                    page === totalPages
-                      ? "border border-indigo-500 text-indigo-600 bg-white font-semibold"
-                      : "text-gray-500 hover:text-gray-800"
-                  }`}
-                >
-                  {totalPages}
-                </button>
-              </>
+              (() => {
+                const items: (number | string)[] = [1];
+                if (page > 3) items.push("ellipsis-start");
+                const start = Math.max(2, page - 1);
+                const end = Math.min(totalPages - 1, page + 1);
+                for (let p = start; p <= end; p++) {
+                  items.push(p);
+                }
+                if (page < totalPages - 2) items.push("ellipsis-end");
+                items.push(totalPages);
+
+                return items.map((item) =>
+                  typeof item === "string" ? (
+                    <span
+                      key={item}
+                      className="w-5 text-center text-xs text-gray-400"
+                    >
+                      ...
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      onClick={() => setPage(item)}
+                      className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded text-xs font-medium transition-colors ${
+                        page === item
+                          ? "border border-indigo-500 text-indigo-600 bg-white font-semibold"
+                          : "text-gray-500 hover:text-gray-800"
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                );
+              })()
             )}
 
             <button

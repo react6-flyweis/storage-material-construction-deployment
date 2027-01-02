@@ -5,8 +5,8 @@ import { useSocket } from "@/context/useSocket";
 import {
   useChatUsersQuery,
   useChatConversationsQuery,
-  useDirectMessagesQuery,
-  useGroupMessagesQuery,
+  useInfiniteDirectMessagesQuery,
+  useInfiniteGroupMessagesQuery,
   useGroupDetailsQuery,
   chatQueryKeys,
 } from "@/modules/team-chat/team-chat.hooks";
@@ -71,8 +71,10 @@ export const CommunicationView: React.FC = () => {
   const {
     data: directHistoryData,
     isLoading: isLoadingDirectHistory,
-  } = useDirectMessagesQuery(activeChat?.id || "", {
-    page: 1,
+    hasNextPage: hasMoreDirectOlder,
+    isFetchingNextPage: isFetchingDirectOlder,
+    fetchNextPage: fetchOlderDirectMessages,
+  } = useInfiniteDirectMessagesQuery(activeChat?.id || "", {
     limit: 50,
     enabled: isDirectActive,
   });
@@ -80,8 +82,10 @@ export const CommunicationView: React.FC = () => {
   const {
     data: groupHistoryData,
     isLoading: isLoadingGroupHistory,
-  } = useGroupMessagesQuery(activeChat?.id || "", {
-    page: 1,
+    hasNextPage: hasMoreGroupOlder,
+    isFetchingNextPage: isFetchingGroupOlder,
+    fetchNextPage: fetchOlderGroupMessages,
+  } = useInfiniteGroupMessagesQuery(activeChat?.id || "", {
     limit: 50,
     enabled: isGroupActive,
   });
@@ -94,9 +98,9 @@ export const CommunicationView: React.FC = () => {
   // Merge historical messages with live socket messages
   const displayedMessages = useMemo(() => {
     const history = isDirectActive
-      ? directHistoryData?.messages || []
+      ? directHistoryData?.pages.flatMap((page) => page.messages) || []
       : isGroupActive
-      ? groupHistoryData?.messages || []
+      ? groupHistoryData?.pages.flatMap((page) => page.messages) || []
       : [];
 
     const map = new Map<string, TeamMessage>();
@@ -120,17 +124,24 @@ export const CommunicationView: React.FC = () => {
     );
   }, [isDirectActive, isGroupActive, directHistoryData, groupHistoryData, liveMessages]);
 
-  // Auto scroll to bottom
+  // Auto scroll to bottom only when switching chats or when a new message arrives at the end
+  const lastMessageIdRef = useRef<string | null>(null);
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     messagesEndRef.current?.scrollIntoView({ behavior });
   };
 
   useEffect(() => {
+    lastMessageIdRef.current = null;
     scrollToBottom("auto");
   }, [activeChat?.id]);
 
   useEffect(() => {
-    scrollToBottom("smooth");
+    const lastId = displayedMessages[displayedMessages.length - 1]?._id ?? null;
+    if (lastId && lastId !== lastMessageIdRef.current) {
+      const behavior = lastMessageIdRef.current === null ? "auto" : "smooth";
+      scrollToBottom(behavior);
+      lastMessageIdRef.current = lastId;
+    }
   }, [displayedMessages]);
 
   // Join / Leave channel lifecycle
@@ -409,6 +420,21 @@ export const CommunicationView: React.FC = () => {
             <ChatMessageList
               messages={displayedMessages}
               isLoadingHistory={isLoadingDirectHistory || isLoadingGroupHistory}
+              hasMoreOlder={
+                isDirectActive ? Boolean(hasMoreDirectOlder) : Boolean(hasMoreGroupOlder)
+              }
+              isFetchingOlder={
+                isDirectActive ? isFetchingDirectOlder : isFetchingGroupOlder
+              }
+              onLoadOlder={
+                isDirectActive
+                  ? () => {
+                      void fetchOlderDirectMessages();
+                    }
+                  : () => {
+                      void fetchOlderGroupMessages();
+                    }
+              }
               currentUserId={currentUser?._id}
               currentUserName={currentUser?.name}
               messagesEndRef={messagesEndRef}
