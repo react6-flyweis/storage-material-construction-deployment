@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import {
   MessageCircle,
   Loader2,
@@ -13,6 +13,9 @@ import { formatMessageTime, formatMessageDateHeader } from "./types";
 interface ChatMessageListProps {
   messages: TeamMessage[];
   isLoadingHistory: boolean;
+  hasMoreOlder?: boolean;
+  isFetchingOlder?: boolean;
+  onLoadOlder?: () => void;
   currentUserId?: string;
   currentUserName?: string;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
@@ -21,12 +24,70 @@ interface ChatMessageListProps {
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   messages,
   isLoadingHistory,
+  hasMoreOlder = false,
+  isFetchingOlder = false,
+  onLoadOlder,
   currentUserId,
   currentUserName,
   messagesEndRef,
 }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const prevScrollHeightRef = useRef<number | null>(null);
+  const wasFetchingOlderRef = useRef(false);
+
+  const handleScroll = () => {
+    const el = containerRef.current;
+    if (!el || !hasMoreOlder || isFetchingOlder || !onLoadOlder) return;
+    if (el.scrollTop <= 60) {
+      prevScrollHeightRef.current = el.scrollHeight;
+      wasFetchingOlderRef.current = true;
+      onLoadOlder();
+    }
+  };
+
+  const handleLoadOlderClick = () => {
+    const el = containerRef.current;
+    if (!el || !hasMoreOlder || isFetchingOlder || !onLoadOlder) return;
+    prevScrollHeightRef.current = el.scrollHeight;
+    wasFetchingOlderRef.current = true;
+    onLoadOlder();
+  };
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (
+      el &&
+      wasFetchingOlderRef.current &&
+      !isFetchingOlder &&
+      prevScrollHeightRef.current !== null
+    ) {
+      const diff = el.scrollHeight - prevScrollHeightRef.current;
+      el.scrollTop = Math.max(0, el.scrollTop + diff);
+      prevScrollHeightRef.current = null;
+      wasFetchingOlderRef.current = false;
+    }
+  }, [messages.length, isFetchingOlder]);
+
   return (
-    <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
+    <div
+      ref={containerRef}
+      onScroll={handleScroll}
+      className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4"
+    >
+      {hasMoreOlder && !isLoadingHistory && messages.length > 0 && (
+        <div className="flex justify-center pb-2">
+          <button
+            type="button"
+            onClick={handleLoadOlderClick}
+            disabled={isFetchingOlder}
+            className="text-xs font-medium text-blue-600 hover:text-blue-700 disabled:text-gray-400 bg-white border border-gray-200 rounded-full px-3 py-1 shadow-2xs flex items-center gap-1.5"
+          >
+            {isFetchingOlder && <Loader2 className="animate-spin h-3 w-3" />}
+            {isFetchingOlder ? "Loading older messages..." : "Load older messages"}
+          </button>
+        </div>
+      )}
+
       {isLoadingHistory ? (
         <div className="flex flex-col items-center justify-center h-full text-xs text-gray-400">
           <Loader2 className="animate-spin h-6 w-6 text-blue-500 mb-2" />
